@@ -6,6 +6,10 @@ Kindle Clock uses FBInk to render a digital clock directly on the Kindle display
 
 The project is currently developed and tested primarily on the Kindle 7 (WP63GW). Other Kindle models may also be compatible, depending on their hardware, firmware, and available system components.
 
+<p align="center">
+  <img src="demo.jpg" alt="Kindle Clock Demo" width="600">
+</p>
+
 ## Features
 
 - **Digital clock** — Displays the current hour and minute using a customizable font.

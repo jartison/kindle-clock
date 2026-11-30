@@ -304,7 +304,7 @@ ensure_wireless_connection() {
 
         reconnect_count=$((reconnect_count + 1))
 
-        debug "Reconnect attempt: $reconnect_count/$WIRELESS_RECONNECT_COUNT"
+        warning "Reconnect attempt: $reconnect_count/$WIRELESS_RECONNECT_COUNT"
 
         if ! wpa_cli -i wlan0 reconnect >/dev/null 2>&1; then
             warning "Failed to reconnect to wireless."
@@ -360,9 +360,8 @@ run_network_tasks() {
 
         if ensure_wireless_connection; then
             if [ "$time_update_needed" -eq 1 ]; then
-                debug "Time updating."
                 if update_time; then
-                    debug "Time updated."
+                    info "Time updated."
                     SKIP_SUSPEND=1
                 else
                     warning "Failed to update time."
@@ -370,9 +369,8 @@ run_network_tasks() {
             fi
 
             if [ "$weather_update_needed" -eq 1 ]; then
-                debug "Weather updating."
                 if update_weather; then
-                    debug "Weather updated."
+                    info "Weather updated."
                     SKIP_SUSPEND=1
                 else
                     warning "Failed to update weather."
@@ -975,20 +973,20 @@ setup() {
         warning "Failed to get WTTR language."
         WEATHER_LANGUAGE=""
     fi
-    debug "Weather language: $WEATHER_LANGUAGE"
+    info "Weather language: $WEATHER_LANGUAGE"
 
     if ! RTC_WAKEALARM=$(get_rtc_wakealarm); then
         warning "Failed to get RTC wakealarm."
         RTC_WAKEALARM=""
     fi 
-    debug "RTC wakealarm: $RTC_WAKEALARM"
+    info "RTC wakealarm: $RTC_WAKEALARM"
 
     # Save prevent screensaver
     if ! PREVENT_SCREENSAVER=$(get_prevent_screensaver); then
         warning "Failed to get prevent screensaver."
         PREVENT_SCREENSAVER=""
     fi
-    debug "Prevent screensaver: $PREVENT_SCREENSAVER"
+    info "Prevent screensaver: $PREVENT_SCREENSAVER"
 
     if ! set_prevent_screensaver "1"; then
         warning "Failed to set prevent screensaver: 1"
@@ -999,7 +997,7 @@ setup() {
         warning "Failed to get wireless enable."
         WIRELESS_ENABLE=""
     fi
-    debug "Wireless enable: $WIRELESS_ENABLE"
+    info "Wireless enable: $WIRELESS_ENABLE"
 
     if ! screen_size=$(get_screen_size); then
         error "Failed to get screen size."
@@ -1009,7 +1007,7 @@ setup() {
 
     SCREEN_WIDTH="${screen_size%%"$DELIMITER"*}"
     SCREEN_HEIGHT="${screen_size#*"$DELIMITER"}"
-    debug "Screen size: $SCREEN_HEIGHT * $SCREEN_WIDTH"
+    info "Screen size: $SCREEN_HEIGHT * $SCREEN_WIDTH"
 
     return 0
 }
