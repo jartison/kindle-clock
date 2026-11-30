@@ -6,6 +6,7 @@
 # ==========================================
 
 KINDLE_CLOCK_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SUSPEND_SECONDS_MIN=5
 DELIMITER=","
 MAPPING="="
 NEWLINE="
@@ -732,9 +733,9 @@ suspend() {
     current=$(date +%s)
     suspend_seconds=$((SUSPEND_SECONDS - current % SUSPEND_SECONDS))
 
-    if [ "$suspend_seconds" -lt 5 ]; then
+    while [ "$suspend_seconds" -lt "$SUSPEND_SECONDS_MIN" ]; do
         suspend_seconds=$((suspend_seconds + SUSPEND_SECONDS))
-    fi
+    done
 
     expected_resume_at=$((current + suspend_seconds))
 
@@ -798,7 +799,7 @@ run() {
         cycle=$((cycle + 1))
 
         if [ "$SKIP_SUSPEND" -eq 1 ]; then
-            debug "Skip suspend."
+            info "Skip suspend."
             SKIP_SUSPEND=0
         elif [ "$MAX_CYCLES" -le 0 ] || [ "$cycle" -lt "$MAX_CYCLES" ]; then
             debug "Suspending."
@@ -1043,7 +1044,7 @@ main () {
     arg_configs="$arg_configs--delay${DELIMITER}0${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0$NEWLINE"
     arg_configs="$arg_configs--language${DELIMITER}en${DELIMITER}is_nonempty$NEWLINE"
     arg_configs="$arg_configs--max-cycles${DELIMITER}-1${DELIMITER}is_integer$NEWLINE"
-    arg_configs="$arg_configs--suspend-seconds${DELIMITER}60${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
+    arg_configs="$arg_configs--suspend-seconds${DELIMITER}60${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}10$NEWLINE"
     arg_configs="$arg_configs--resume-tolerance${DELIMITER}1${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0$NEWLINE"
     arg_configs="$arg_configs--flash-interval${DELIMITER}30${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
     arg_configs="$arg_configs--display-mode${DELIMITER}system${DELIMITER}is_enum${MAPPING}light dark system$NEWLINE"
