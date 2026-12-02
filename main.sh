@@ -1,16 +1,13 @@
 #!/bin/sh
 
 # ==========================================
-# Kindle Clock - Prototype v0.0.1
+# Kindle Clock - Prototype v0.0.2
 # Kindle 7 / WP63GW
 # ==========================================
 
 KINDLE_CLOCK_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SUSPEND_SECONDS_MIN=5
-DELIMITER=","
-MAPPING="="
-NEWLINE="
-"
+SUSPEND_DURATION_MIN=5
+CR=$(printf '\r')
 
 log() {
     local level
@@ -23,10 +20,11 @@ log() {
     printf '[%s] [%s] %s\n' \
         "$(TZ="$TIMEZONE" date '+%Y-%m-%d %H:%M:%S')" \
         "$level" "$message" >&2
+    return 0
 }
 
 debug() {
-    [ "$VERBOSE" -eq 1 ] || return 0
+    [ "${VERBOSE:-0}" -eq 1 ] || return 0
 
     log DEBUG "$@"
 }
@@ -47,7 +45,7 @@ critical() {
     log CRITICAL "$@"
 }
 
-is_integer() {
+validate_int() {
     local value
 
     value="$1"
@@ -60,7 +58,9 @@ is_integer() {
 
     case "$value" in
         ""|*[!0-9]*)
-            error "Invalid integer: $1."
+            return 1
+            ;;
+        0[0-9]*)
             return 1
             ;;
     esac
@@ -68,37 +68,45 @@ is_integer() {
     return 0
 }
 
-is_less_than_or_equal() {
+validate_lte() {
     local value
     local limit
 
     value="$1"
     limit="$2"
+
+    if ! validate_int "$value"; then
+        error "Failed to validate integer: $value"
+        return 1
+    fi
 
     if [ "$value" -gt "$limit" ]; then
-        error "Value must be less than or equal to $limit: $value."
         return 1
     fi
 
     return 0
 }
 
-is_greater_than_or_equal() {
+validate_gte() {
     local value
     local limit
 
     value="$1"
     limit="$2"
 
+    if ! validate_int "$value"; then
+        error "Failed to validate integer: $value"
+        return 1
+    fi
+
     if [ "$value" -lt "$limit" ]; then
-        error "Value must be greater than or equal to $limit: $value."
         return 1
     fi
 
     return 0
 }
 
-is_enum() {
+validate_enum() {
     local value
     local option
 
@@ -111,42 +119,66 @@ is_enum() {
         fi
     done
 
-    error "Invalid value: $value."
     return 1
 }
 
-is_boolean() {
-    is_enum "$1" 0 1
+validate_boolean() {
+    validate_enum "$1" 0 1
 }
 
-is_nonempty() {
+validate_nonempty() {
     local value
 
     value="$1"
 
     if [ -z "$value" ]; then
-        error "Value must not be empty."
         return 1
     fi
 
     return 0
 }
 
-is_file() {
+validate_file() {
     local value
 
     value="$1"
 
-    if [ ! -f "$value" ]; then
-        error "File does not exist or is not a regular file: $value."
-        return 1
-    fi
+    [ -f "$value" ]
+}
 
-    return 0
+validate_exec() {
+    local value
+
+    value="$1"
+
+    [ -f "$value" ] && [ -x "$value" ]
 }
 
 get_screen_size() {
-    fbset -s | awk '/geometry/ {printf "%s,%s\n", $2, $3; exit}'
+    local fbset_output
+    local screen_size
+
+    if ! fbset_output=$(fbset -s); then
+        error "Failed to call fbset."
+        return 1
+    fi
+
+    if ! screen_size=$(printf '%s\n' "$fbset_output" |
+        awk '/geometry/ && NF >= 4 {
+            printf "%s,%s\n", $2, $3
+            found = 1
+            exit
+        }
+        END {
+            if (!found) {
+                exit 1
+            }
+        }'); then
+        error "Screen size not found"
+        return 1
+    fi
+
+    printf '%s\n' "$screen_size"
 }
 
 get_rtc_wakealarm() {
@@ -188,7 +220,7 @@ get_translations() {
     translations_file="$KINDLE_CLOCK_HOME/languages/$LANGUAGE.txt"
 
     if ! cat "$translations_file"; then
-        error "Failed to read $translations_file"
+        error "Failed to read $translations_file."
         return 1
     fi
 
@@ -197,24 +229,35 @@ get_translations() {
 
 get_wttr_language() {
     local wttr_languages_file
+    local wttr_languages
 
     wttr_languages_file="$KINDLE_CLOCK_HOME/config/wttr-languages.txt"
 
-    awk -F= -v key="$LANGUAGE" '
-        $1 == key {
-            sub(/^[^=]*=/, "")
-            print
-            exit
-        }
-    ' "$wttr_languages_file"
+    if ! wttr_languages=$(cat "$wttr_languages_file"); then
+        error "Failed to read $wttr_languages_file."
+    fi
+
+    get_value "$wttr_languages" "$LANGUAGE" ""
 }
 
-get_prevent_screensaver() {
+get_prevent_screen_saver() {
     lipc-get-prop com.lab126.powerd preventScreenSaver
 }
 
-set_prevent_screensaver() {
+set_prevent_screen_saver() {
     lipc-set-prop com.lab126.powerd preventScreenSaver "$1"
+}
+
+get_is_time_auto_update_enabled() {
+    lipc-get-prop com.lab126.system isTimeAutoUpdateEnabled
+}
+
+set_enable_time_auto_update() {
+    lipc-set-prop com.lab126.system enableTimeAutoUpdate ""
+}
+
+set_disable_time_auto_update() {
+    lipc-set-prop com.lab126.system disableTimeAutoUpdate ""
 }
 
 get_wireless_enable() {
@@ -245,7 +288,7 @@ update_weather() {
     local url
     local weather
 
-    url="https://wttr.in/$WEATHER_LOCATION?format=%C$DELIMITER%t"
+    url="https://wttr.in/$WEATHER_LOCATION?format=%C,%t"
 
     if [ -n "$WEATHER_LANGUAGE" ]; then
         url="$url&lang=$WEATHER_LANGUAGE"
@@ -402,11 +445,14 @@ to_weekday_key() {
         "6") printf '%s\n' "SATURDAY" ;;
         *) return 1 ;;
     esac
+
+    return 0
 }
 
 get_value() {
     local items
     local key
+    local has_default
     local default_value
     local item
     local _key
@@ -414,24 +460,25 @@ get_value() {
 
     items="$1"
     key="$2"
-    default_value="$3"
 
-    while [ -n "$items" ]; do
-        case "$items" in
-            *"$NEWLINE"*)
-                item="${items%%"$NEWLINE"*}"
-                items="${items#*"$NEWLINE"}"
-                ;;
-            *)
-                item="$items"
-                items=""
-                ;;
-        esac
+    has_default=0
+    if [ "$#" -ge 3 ]; then
+        has_default=1
+        default_value="$3"
+    fi
+
+    #region
+    while IFS= read -r item || [ -n "$item" ]; do
+        item=${item%"$CR"}
+
+        if [ -z "$item" ]; then
+            continue
+        fi
 
         case "$item" in
-            *"$MAPPING"*)
-                _key="${item%%"$MAPPING"*}"
-                _value="${item#*"$MAPPING"}"
+            *"="*)
+                _key="${item%%"="*}"
+                _value="${item#*"="}"
                 ;;
             *)
                 _key="$item"
@@ -443,10 +490,17 @@ get_value() {
             printf '%s\n' "$_value"
             return 0
         fi
-    done
+    done <<EOF
+$items
+EOF
+    #endregion
 
-    printf '%s\n' "$default_value"
-    return 0
+    if [ "$has_default" -eq 1 ]; then
+        printf '%s\n' "$default_value"
+        return 0
+    fi
+
+    return 1
 }
 
 translate() {
@@ -463,6 +517,7 @@ get_hash() {
     done
 
     printf '%s' "$data" | md5sum | cut -d ' ' -f 1
+    return 0
 }
 
 fbink() {
@@ -585,21 +640,21 @@ update() {
 
     time=$(TZ="$TIMEZONE" date "+$hour_format,%M,%w,%-d")
 
-    hour="${time%%"$DELIMITER"*}"
-    time="${time#*"$DELIMITER"}"
+    hour="${time%%","*}"
+    time="${time#*","}"
 
-    minute="${time%%"$DELIMITER"*}"
-    time="${time#*"$DELIMITER"}"
+    minute="${time%%","*}"
+    time="${time#*","}"
 
-    weekday="${time%%"$DELIMITER"*}"
-    day="${time#*"$DELIMITER"}"
+    weekday="${time%%","*}"
+    day="${time#*","}"
 
     debug "hour=$hour, minute=$minute, weekday=$weekday, day=$day"
     render_hash=$(get_hash "$render_hash" "$hour" "$minute" "$weekday" "$day")
 
     if [ "$ENABLE_WEATHER" -eq 1 ]; then
-        weather_condition="${WEATHER%%"$DELIMITER"*}"
-        temperature="${WEATHER#*"$DELIMITER"}"
+        weather_condition="${WEATHER%%","*}"
+        temperature="${WEATHER#*","}"
 
         debug "weather_condition=$weather_condition, temperature=$temperature"
         render_hash=$(get_hash "$render_hash" "$weather_condition" "$temperature")
@@ -726,20 +781,37 @@ after_update() {
 
 suspend() {
     local current
-    local suspend_seconds
+    local suspend_duration
     local expected_resume_at
+    local exit_criterion_check_status
+    local exit_criterion_check_state
     local resume_at
 
     current=$(date +%s)
-    suspend_seconds=$((SUSPEND_SECONDS - current % SUSPEND_SECONDS))
+    suspend_duration=$((SUSPEND_SECONDS - current % SUSPEND_SECONDS))
 
-    while [ "$suspend_seconds" -lt "$SUSPEND_SECONDS_MIN" ]; do
-        suspend_seconds=$((suspend_seconds + SUSPEND_SECONDS))
+    while [ "$suspend_duration" -lt "$SUSPEND_DURATION_MIN" ]; do
+        suspend_duration=$((suspend_duration + SUSPEND_SECONDS))
     done
 
-    expected_resume_at=$((current + suspend_seconds))
+    # debug "Resume in $suspend_duration seconds."
 
-    # debug "Resume in $suspend_seconds seconds."
+    # Since `date +%s` truncates the sub-second precision of the current time,
+    # add 1 second to the expected resume time calculated from it to prevent
+    # unintended early wakeup.
+    expected_resume_at=$((current + suspend_duration + 1))
+    debug "Expected resume at $expected_resume_at."
+
+    if [ -n "$EXIT_CRITERION_CHECKER" ]; then
+        exit_criterion_check_state=$("$EXIT_CRITERION_CHECKER")
+        exit_criterion_check_status=$?
+
+        if [ "$exit_criterion_check_status" -ne 0 ]; then
+            error "Failed to check exit."
+            exit_criterion_check_state=""
+            return 1
+        fi
+    fi
 
     if [ -n "$RTC_WAKEALARM" ]; then
         if ! echo 0 > "$RTC_WAKEALARM"; then
@@ -747,7 +819,7 @@ suspend() {
             return 1
         fi
 
-        if ! echo "+$suspend_seconds" > "$RTC_WAKEALARM"; then
+        if ! echo "+$suspend_duration" > "$RTC_WAKEALARM"; then
             error "Failed to setup RTC alarm."
             return 1
         fi
@@ -757,15 +829,30 @@ suspend() {
             return 1
         fi
     else
-        sleep "$suspend_seconds"
+        sleep "$suspend_duration"
     fi
 
     resume_at=$(date +%s)
-    debug "Resumed at $resume_at. Expected resume at $expected_resume_at."
+    debug "Resumed at $resume_at."
 
-    if [ "$resume_at" -lt "$((expected_resume_at - RESUME_TOLERANCE))" ]; then
-        warning "Unexpected early resume detected."
-        return 2
+    if [ -n "$EXIT_CRITERION_CHECKER" ]; then
+        "$EXIT_CRITERION_CHECKER" "$exit_criterion_check_state"
+        exit_criterion_check_status=$?
+
+        if [ "$exit_criterion_check_status" -ne 0 ]; then
+            if [ "$exit_criterion_check_status" -eq 2 ]; then
+                warning "Exit criterion detected."
+                return 2
+            else
+                error "Failed to check exit."
+                return 1
+            fi
+        fi
+    else
+        if [ "$resume_at" -lt "$expected_resume_at" ]; then
+            warning "Early resume detected."
+            return 2
+        fi
     fi
 
     return 0
@@ -805,11 +892,14 @@ run() {
             debug "Suspending."
             suspend
             suspend_status=$?
-
-            if [ "$suspend_status" -eq 2 ]; then
-                break
-            elif [ "$suspend_status" -ne 0 ]; then
-                return 1
+            if [ "$suspend_status" -ne 0 ]; then
+                if [ "$suspend_status" -eq 2 ]; then
+                    warning "Suspend was unexpectedly interrupted."
+                    break
+                else
+                    error "Failed to suspend."
+                    return 1
+                fi
             fi
         fi
     done
@@ -863,37 +953,29 @@ parse_args() {
 
     parsed=""
 
-    while [ -n "$configs" ]; do
-        case "$configs" in
-            *"$NEWLINE"*)
-                config="${configs%%"$NEWLINE"*}"
-                configs="${configs#*"$NEWLINE"}"
-                ;;
-            *)
-                config="$configs"
-                configs=""
-                ;;
-        esac
+    #region
+    while IFS= read -r config || [ -n "$config" ]; do
+        config=${config%"$CR"}
 
         if [ -z "$config" ]; then
             continue
         fi
 
         case "$config" in
-            *"$DELIMITER"*)
-                arg="${config%%"$DELIMITER"*}"
-                config="${config#*"$DELIMITER"}"
+            *","*)
+                arg="${config%%","*}"
+                config="${config#*","}"
                 ;;
             *)
-                error "Invalid arg format."
-                return 1
+                arg="$config"
+                config=""
                 ;;
         esac
 
         case "$config" in
-            *"$DELIMITER"*)
-                default="${config%%"$DELIMITER"*}"
-                validator_configs="${config#*"$DELIMITER"}"
+            *","*)
+                default="${config%%","*}"
+                validator_configs="${config#*","}"
                 ;;
             *)
                 default="$config"
@@ -908,9 +990,9 @@ parse_args() {
 
         while [ -n "$validator_configs" ]; do
             case "$validator_configs" in
-                *"$DELIMITER"*)
-                    validator_config="${validator_configs%%"$DELIMITER"*}"
-                    validator_configs="${validator_configs#*"$DELIMITER"}"
+                *","*)
+                    validator_config="${validator_configs%%","*}"
+                    validator_configs="${validator_configs#*","}"
                     ;;
                 *)
                     validator_config="$validator_configs"
@@ -923,9 +1005,9 @@ parse_args() {
             fi
 
             case "$validator_config" in
-                *"$MAPPING"*)
-                    validator="${validator_config%%"$MAPPING"*}"
-                    validator_args="${validator_config#*"$MAPPING"}"
+                *"="*)
+                    validator="${validator_config%%"="*}"
+                    validator_args="${validator_config#*"="}"
                     ;;
                 *)
                     validator="$validator_config"
@@ -945,11 +1027,200 @@ parse_args() {
         done
 
         info "Arg: $arg=$value"
-        parsed="$parsed$arg$MAPPING$value$NEWLINE"
+        parsed="$parsed$arg=$value
+"
 
-    done
+    done <<EOF
+$configs
+EOF
+    #endregion
 
     printf '%s' "$parsed"
+    return 0
+}
+
+init() {
+    local arg_configs
+    local parsed
+    local exit_criterion_checker
+    local battery_image_unknown
+    local battery_image_charging
+    local battery_image_full
+    local battery_image_medium
+    local battery_image_low
+    local battery_image_warning
+    local time_update_interval
+    local ntp_server
+    local weather_update_interval
+    local weather_update_timeout
+    local weather_location
+
+    #region
+    arg_configs="--verbose,0,validate_boolean
+--delay,0,validate_gte=0
+--language,en,validate_nonempty
+--max-cycles,-1,validate_int
+--suspend-seconds,60,validate_gte=10
+--exit-criterion-checker
+--flash-interval,30,validate_gte=1
+--display-mode,system,validate_enum=light dark system
+--timezone,UTC-0,validate_nonempty
+--use-24-hour,1,validate_boolean
+--status-font,$KINDLE_CLOCK_HOME/fonts/Inter_24pt-Regular.ttf,validate_file
+--main-font,$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf,validate_file
+--secondary-font,$KINDLE_CLOCK_HOME/fonts/NotoSans-Regular.ttf,validate_file
+--status-size-factor,1,validate_gte=1
+--main-size-factor,9,validate_gte=1
+--secondary-size-factor,1,validate_gte=1
+--main-layout-density,66,validate_gte=0,validate_lte=100
+--status-image-size-scale,75,validate_gte=0,validate_lte=100
+--status-font-size-scale,60,validate_gte=0,validate_lte=100
+--main-font-size-scale,90,validate_gte=0,validate_lte=100
+--secondary-font-size-scale,90,validate_gte=0,validate_lte=100
+--show-battery,1,validate_boolean
+--battery-image-unknown,$KINDLE_CLOCK_HOME/images/battery-unknown.png
+--battery-image-charging,$KINDLE_CLOCK_HOME/images/battery-charging.png
+--battery-image-full,$KINDLE_CLOCK_HOME/images/battery-full.png
+--battery-image-medium,$KINDLE_CLOCK_HOME/images/battery-medium.png
+--battery-image-low,$KINDLE_CLOCK_HOME/images/battery-low.png
+--battery-image-warning,$KINDLE_CLOCK_HOME/images/battery-warning.png
+--keep-wireless-enabled,1,validate_boolean
+--wireless-connect-timeout,30,validate_gte=1
+--wireless-reconnect-count,2,validate_gte=0
+--enable-time-update,1,validate_boolean
+--time-update-interval,86400
+--ntp-server,pool.ntp.org
+--enable-weather,1,validate_boolean
+--weather-update-interval,3600
+--weather-update-timeout,30
+--weather-location"
+    #endregion
+
+    if ! parsed=$(parse_args "$arg_configs" "$@"); then
+        error "Failed to parse args."
+        return 1
+    fi
+
+    VERBOSE=$(get_value "$parsed" "--verbose") || return 1
+    DELAY=$(get_value "$parsed" "--delay") || return 1
+    LANGUAGE=$(get_value "$parsed" "--language") || return 1
+    MAX_CYCLES=$(get_value "$parsed" "--max-cycles") || return 1
+    SUSPEND_SECONDS=$(get_value "$parsed" "--suspend-seconds") || return 1
+
+    exit_criterion_checker=$(get_value "$parsed" "--exit-criterion-checker") || return 1
+    if [ -n "$exit_criterion_checker" ]; then
+        if ! validate_exec "$exit_criterion_checker"; then
+            error "Failed to validate argument: --exit-criterion-checker."
+            return 1
+        fi
+        EXIT_CRITERION_CHECKER="$exit_criterion_checker"
+    fi
+
+    FLASH_INTERVAL=$(get_value "$parsed" "--flash-interval") || return 1
+    DISPLAY_MODE=$(get_value "$parsed" "--display-mode") || return 1
+    TIMEZONE=$(get_value "$parsed" "--timezone") || return 1
+    USE_24_HOUR=$(get_value "$parsed" "--use-24-hour") || return 1
+    STATUS_FONT=$(get_value "$parsed" "--status-font") || return 1
+    MAIN_FONT=$(get_value "$parsed" "--main-font") || return 1
+    SECONDARY_FONT=$(get_value "$parsed" "--secondary-font") || return 1
+    STATUS_SIZE_FACTOR=$(get_value "$parsed" "--status-size-factor") || return 1
+    MAIN_SIZE_FACTOR=$(get_value "$parsed" "--main-size-factor") || return 1
+    SECONDARY_SIZE_FACTOR=$(get_value "$parsed" "--secondary-size-factor") || return 1
+    MAIN_LAYOUT_DENSITY=$(get_value "$parsed" "--main-layout-density") || return 1
+    STATUS_IMAGE_SIZE_SCALE=$(get_value "$parsed" "--status-image-size-scale") || return 1
+    STATUS_FONT_SIZE_SCALE=$(get_value "$parsed" "--status-font-size-scale") || return 1
+    MAIN_FONT_SIZE_SCALE=$(get_value "$parsed" "--main-font-size-scale") || return 1
+    SECONDARY_FONT_SIZE_SCALE=$(get_value "$parsed" "--secondary-font-size-scale") || return 1
+
+    SHOW_BATTERY=$(get_value "$parsed" "--show-battery") || return 1
+    battery_image_unknown=$(get_value "$parsed" "--battery-image-unknown") || return 1
+    battery_image_charging=$(get_value "$parsed" "--battery-image-charging") || return 1
+    battery_image_full=$(get_value "$parsed" "--battery-image-full") || return 1
+    battery_image_medium=$(get_value "$parsed" "--battery-image-medium") || return 1
+    battery_image_low=$(get_value "$parsed" "--battery-image-low") || return 1
+    battery_image_warning=$(get_value "$parsed" "--battery-image-warning") || return 1
+
+    if [ "$SHOW_BATTERY" -eq 1 ]; then
+        if ! validate_file "$battery_image_unknown"; then
+            error "Failed to validate argument: --battery-image-unknown."
+            return 1
+        fi
+        BATTERY_IMAGE_UNKNOWN="$battery_image_unknown"
+
+        if ! validate_file "$battery_image_charging"; then
+            error "Failed to validate argument: --battery-image-charging."
+            return 1
+        fi
+        BATTERY_IMAGE_CHARGING="$battery_image_charging"
+
+        if ! validate_file "$battery_image_full"; then
+            error "Failed to validate argument: --battery-image-full."
+            return 1
+        fi
+        BATTERY_IMAGE_FULL="$battery_image_full"
+
+        if ! validate_file "$battery_image_medium"; then
+            error "Failed to validate argument: --battery-image-medium."
+            return 1
+        fi
+        BATTERY_IMAGE_MEDIUM="$battery_image_medium"
+
+        if ! validate_file "$battery_image_low"; then
+            error "Failed to validate argument: --battery-image-low."
+            return 1
+        fi
+        BATTERY_IMAGE_LOW="$battery_image_low"
+
+        if ! validate_file "$battery_image_warning"; then
+            error "Failed to validate argument: --battery-image-warning."
+            return 1
+        fi
+        BATTERY_IMAGE_WARNING="$battery_image_warning"
+    fi
+
+    KEEP_WIRELESS_ENABLED=$(get_value "$parsed" "--keep-wireless-enabled") || return 1
+    WIRELESS_CONNECT_TIMEOUT=$(get_value "$parsed" "--wireless-connect-timeout") || return 1
+    WIRELESS_RECONNECT_COUNT=$(get_value "$parsed" "--wireless-reconnect-count") || return 1
+
+    ENABLE_TIME_UPDATE=$(get_value "$parsed" "--enable-time-update") || return 1
+    time_update_interval=$(get_value "$parsed" "--time-update-interval") || return 1
+    ntp_server=$(get_value "$parsed" "--ntp-server") || return 1
+
+    if [ "$ENABLE_TIME_UPDATE" -eq 1 ]; then
+        if ! validate_gte "$time_update_interval" 1; then
+            error "Failed to validate argument: --time-update-interval."
+            return 1
+        fi
+        TIME_UPDATE_INTERVAL="$time_update_interval"
+
+        if ! validate_nonempty "$ntp_server"; then
+            error "Failed to validate argument: --ntp-server."
+            return 1
+        fi
+        NTP_SERVER="$ntp_server"
+    fi
+
+    ENABLE_WEATHER=$(get_value "$parsed" "--enable-weather") || return 1
+    weather_update_interval=$(get_value "$parsed" "--weather-update-interval") || return 1
+    weather_update_timeout=$(get_value "$parsed" "--weather-update-timeout") || return 1
+    weather_location=$(get_value "$parsed" "--weather-location") || return 1
+
+    if [ "$ENABLE_WEATHER" -eq 1 ]; then
+        if ! validate_gte "$weather_update_interval" 1; then
+            error "Failed to validate argument: --weather-update-interval."
+            return 1
+        fi
+        WEATHER_UPDATE_INTERVAL="$weather_update_interval"
+
+        if ! validate_gte "$weather_update_timeout" 1; then
+            error "Failed to validate argument: --weather-update-timeout."
+            return 1
+        fi
+        WEATHER_UPDATE_TIMEOUT="$weather_update_timeout"
+
+        WEATHER_LOCATION="$weather_location"
+    fi
+
     return 0
 }
 
@@ -982,15 +1253,26 @@ setup() {
     fi 
     info "RTC wakealarm: $RTC_WAKEALARM"
 
-    # Save prevent screensaver
-    if ! PREVENT_SCREENSAVER=$(get_prevent_screensaver); then
-        warning "Failed to get prevent screensaver."
-        PREVENT_SCREENSAVER=""
+    # Save prevent screen saver
+    if ! PREVENT_SCREEN_SAVER=$(get_prevent_screen_saver); then
+        warning "Failed to get prevent screen saver."
+        PREVENT_SCREEN_SAVER=""
     fi
-    info "Prevent screensaver: $PREVENT_SCREENSAVER"
+    info "Prevent screen saver: $PREVENT_SCREEN_SAVER"
 
-    if ! set_prevent_screensaver "1"; then
-        warning "Failed to set prevent screensaver: 1"
+    if ! set_prevent_screen_saver "1"; then
+        warning "Failed to set prevent screen saver: 1"
+    fi
+
+    # Save is time auto update enabled
+    if ! IS_TIME_AUTO_UPDATE_ENABLED=$(get_is_time_auto_update_enabled); then
+        warning "Failed to get is time auto update enabled."
+        IS_TIME_AUTO_UPDATE_ENABLED=""
+    fi
+    info "Is time auto update enabled: $IS_TIME_AUTO_UPDATE_ENABLED"
+
+    if ! set_disable_time_auto_update; then
+        warning "Failed to set disable time auto update."
     fi
 
     # Save wireless enable
@@ -1006,14 +1288,16 @@ setup() {
         return 1
     fi
 
-    SCREEN_WIDTH="${screen_size%%"$DELIMITER"*}"
-    SCREEN_HEIGHT="${screen_size#*"$DELIMITER"}"
+    SCREEN_WIDTH="${screen_size%%","*}"
+    SCREEN_HEIGHT="${screen_size#*","}"
     info "Screen size: $SCREEN_HEIGHT * $SCREEN_WIDTH"
 
     return 0
 }
 
 on_exit() {
+    debug "Exiting."
+
     # Clear RTC wakealarm
     if [ -n "$RTC_WAKEALARM" ]; then
         if ! echo 0 > "$RTC_WAKEALARM"; then
@@ -1022,9 +1306,9 @@ on_exit() {
     fi
 
     # Restore prevent screenersaver
-    if [ -n "$PREVENT_SCREENSAVER" ]; then
-        if ! set_prevent_screensaver "$PREVENT_SCREENSAVER"; then
-            warning "Failed to set prevent screensaver: $PREVENT_SCREENSAVER."
+    if [ -n "$PREVENT_SCREEN_SAVER" ]; then
+        if ! set_prevent_screen_saver "$PREVENT_SCREEN_SAVER"; then
+            warning "Failed to set prevent screen saver: $PREVENT_SCREEN_SAVER."
         fi
     fi
 
@@ -1034,96 +1318,44 @@ on_exit() {
             warning "Failed to set wireless enable: $WIRELESS_ENABLE."
         fi
     fi
+
+    # Retore time auto update
+    if [ -n "$IS_TIME_AUTO_UPDATE_ENABLED" ]; then
+        case "$IS_TIME_AUTO_UPDATE_ENABLED" in
+            "true")
+                if ! set_enable_time_auto_update; then
+                    warning "Faild to set enabled time auto update."
+                fi
+                ;;
+            "false")
+                if ! set_disable_time_auto_update; then
+                    warning "Faild to set enabled time auto update."
+                fi
+                ;;
+            *)
+                warning "Unknown is time auto update enabled value: $IS_TIME_AUTO_UPDATE_ENABLED"
+                ;;
+        esac
+    fi
 }
 
 main () {
-    local arg_configs
-    local parsed
+    local lock_file
 
-    arg_configs="--verbose${DELIMITER}0${DELIMITER}is_boolean$NEWLINE"
-    arg_configs="$arg_configs--delay${DELIMITER}0${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0$NEWLINE"
-    arg_configs="$arg_configs--language${DELIMITER}en${DELIMITER}is_nonempty$NEWLINE"
-    arg_configs="$arg_configs--max-cycles${DELIMITER}-1${DELIMITER}is_integer$NEWLINE"
-    arg_configs="$arg_configs--suspend-seconds${DELIMITER}60${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}10$NEWLINE"
-    arg_configs="$arg_configs--resume-tolerance${DELIMITER}1${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0$NEWLINE"
-    arg_configs="$arg_configs--flash-interval${DELIMITER}30${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--display-mode${DELIMITER}system${DELIMITER}is_enum${MAPPING}light dark system$NEWLINE"
-    arg_configs="$arg_configs--timezone${DELIMITER}UTC-0${DELIMITER}is_nonempty$NEWLINE"
-    arg_configs="$arg_configs--use-24-hour${DELIMITER}1${DELIMITER}is_boolean$NEWLINE"
-    arg_configs="$arg_configs--status-font${DELIMITER}$KINDLE_CLOCK_HOME/fonts/Inter_24pt-Regular.ttf${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--main-font${DELIMITER}$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--secondary-font${DELIMITER}$KINDLE_CLOCK_HOME/fonts/NotoSans-Regular.ttf${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--status-size-factor${DELIMITER}1${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--main-size-factor${DELIMITER}9${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--secondary-size-factor${DELIMITER}1${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--main-layout-density${DELIMITER}66${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0${DELIMITER}is_less_than_or_equal${MAPPING}100$NEWLINE"
-    arg_configs="$arg_configs--status-image-size-scale${DELIMITER}75${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0${DELIMITER}is_less_than_or_equal${MAPPING}100$NEWLINE"
-    arg_configs="$arg_configs--status-font-size-scale${DELIMITER}60${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0${DELIMITER}is_less_than_or_equal${MAPPING}100$NEWLINE"
-    arg_configs="$arg_configs--main-font-size-scale${DELIMITER}90${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0${DELIMITER}is_less_than_or_equal${MAPPING}100$NEWLINE"
-    arg_configs="$arg_configs--secondary-font-size-scale${DELIMITER}90${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0${DELIMITER}is_less_than_or_equal${MAPPING}100$NEWLINE"
-    arg_configs="$arg_configs--show-battery${DELIMITER}1${DELIMITER}is_boolean$NEWLINE"
-    arg_configs="$arg_configs--battery-image-unknown${DELIMITER}$KINDLE_CLOCK_HOME/images/battery-unknown.png${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--battery-image-charging${DELIMITER}$KINDLE_CLOCK_HOME/images/battery-charging.png${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--battery-image-full${DELIMITER}$KINDLE_CLOCK_HOME/images/battery-full.png${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--battery-image-medium${DELIMITER}$KINDLE_CLOCK_HOME/images/battery-medium.png${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--battery-image-low${DELIMITER}$KINDLE_CLOCK_HOME/images/battery-low.png${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--battery-image-warning${DELIMITER}$KINDLE_CLOCK_HOME/images/battery-warning.png${DELIMITER}is_file$NEWLINE"
-    arg_configs="$arg_configs--keep-wireless-enabled${DELIMITER}1${DELIMITER}is_boolean$NEWLINE"
-    arg_configs="$arg_configs--wireless-connect-timeout${DELIMITER}30${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--wireless-reconnect-count${DELIMITER}2${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}0$NEWLINE"
-    arg_configs="$arg_configs--enable-time-update${DELIMITER}1${DELIMITER}is_boolean$NEWLINE"
-    arg_configs="$arg_configs--time-update-interval${DELIMITER}86400${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--ntp-server${DELIMITER}pool.ntp.org${DELIMITER}is_nonempty$NEWLINE"
-    arg_configs="$arg_configs--enable-weather${DELIMITER}1${DELIMITER}is_boolean$NEWLINE"
-    arg_configs="$arg_configs--weather-update-interval${DELIMITER}3600${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--weather-update-timeout${DELIMITER}30${DELIMITER}is_integer${DELIMITER}is_greater_than_or_equal${MAPPING}1$NEWLINE"
-    arg_configs="$arg_configs--weather-location${DELIMITER}$NEWLINE"
+    lock_file="$KINDLE_CLOCK_HOME/kindle-clock.lock"
+    exec 9>"$lock_file"
 
-    if ! parsed=$(parse_args "$arg_configs" "$@"); then
-        error "Failed to parse args."
+    if ! flock -n 9; then
+        error "Kindle Clock is already running."
         return 1
     fi
 
-    VERBOSE=$(get_value "$parsed" "--verbose")
-    DELAY=$(get_value "$parsed" "--delay")
-    LANGUAGE=$(get_value "$parsed" "--language")
-    MAX_CYCLES=$(get_value "$parsed" "--max-cycles")
-    SUSPEND_SECONDS=$(get_value "$parsed" "--suspend-seconds")
-    RESUME_TOLERANCE=$(get_value "$parsed" "--resume-tolerance")
-    FLASH_INTERVAL=$(get_value "$parsed" "--flash-interval")
-    DISPLAY_MODE=$(get_value "$parsed" "--display-mode")
-    TIMEZONE=$(get_value "$parsed" "--timezone")
-    USE_24_HOUR=$(get_value "$parsed" "--use-24-hour")
-    STATUS_FONT=$(get_value "$parsed" "--status-font")
-    MAIN_FONT=$(get_value "$parsed" "--main-font")
-    SECONDARY_FONT=$(get_value "$parsed" "--secondary-font")
-    STATUS_SIZE_FACTOR=$(get_value "$parsed" "--status-size-factor")
-    MAIN_SIZE_FACTOR=$(get_value "$parsed" "--main-size-factor")
-    SECONDARY_SIZE_FACTOR=$(get_value "$parsed" "--secondary-size-factor")
-    MAIN_LAYOUT_DENSITY=$(get_value "$parsed" "--main-layout-density")
-    STATUS_IMAGE_SIZE_SCALE=$(get_value "$parsed" "--status-image-size-scale")
-    STATUS_FONT_SIZE_SCALE=$(get_value "$parsed" "--status-font-size-scale")
-    MAIN_FONT_SIZE_SCALE=$(get_value "$parsed" "--main-font-size-scale")
-    SECONDARY_FONT_SIZE_SCALE=$(get_value "$parsed" "--secondary-font-size-scale")
-    SHOW_BATTERY=$(get_value "$parsed" "--show-battery")
-    BATTERY_IMAGE_UNKNOWN=$(get_value "$parsed" "--battery-image-unknown")
-    BATTERY_IMAGE_CHARGING=$(get_value "$parsed" "--battery-image-charging")
-    BATTERY_IMAGE_FULL=$(get_value "$parsed" "--battery-image-full")
-    BATTERY_IMAGE_MEDIUM=$(get_value "$parsed" "--battery-image-medium")
-    BATTERY_IMAGE_LOW=$(get_value "$parsed" "--battery-image-low")
-    BATTERY_IMAGE_WARNING=$(get_value "$parsed" "--battery-image-warning")
-    KEEP_WIRELESS_ENABLED=$(get_value "$parsed" "--keep-wireless-enabled")
-    WIRELESS_CONNECT_TIMEOUT=$(get_value "$parsed" "--wireless-connect-timeout")
-    WIRELESS_RECONNECT_COUNT=$(get_value "$parsed" "--wireless-reconnect-count")
-    ENABLE_TIME_UPDATE=$(get_value "$parsed" "--enable-time-update")
-    TIME_UPDATE_INTERVAL=$(get_value "$parsed" "--time-update-interval")
-    NTP_SERVER=$(get_value "$parsed" "--ntp-server")
-    ENABLE_WEATHER=$(get_value "$parsed" "--enable-weather")
-    WEATHER_UPDATE_INTERVAL=$(get_value "$parsed" "--weather-update-interval")
-    WEATHER_UPDATE_TIMEOUT=$(get_value "$parsed" "--weather-update-timeout")
-    WEATHER_LOCATION=$(get_value "$parsed" "--weather-location")
-
     trap 'on_exit' EXIT
+
+    if ! init "$@"; then
+        error "Failed to init."
+        return 1
+    fi
 
     if ! setup; then
         error "Failed to setup."
