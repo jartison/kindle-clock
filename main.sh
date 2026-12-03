@@ -851,7 +851,7 @@ suspend() {
         expected_wakeup_checker_state=$("$EXPECTED_WAKEUP_CHECKER" "$expected_wakeup_checker_state")
         expected_wakeup_checker_status=$?
 
-        if [ "$expected_wakeup_checker_status" -ne 0 ] || [ "$expected_wakeup_checker_status" -eq 2 ]; then
+        if [ "$expected_wakeup_checker_status" -eq 0 ] || [ "$expected_wakeup_checker_status" -eq 2 ]; then
             debug "Expected wakeup checker state: $expected_wakeup_checker_state."
 
             if [ "$expected_wakeup_checker_status" -eq 2 ]; then
