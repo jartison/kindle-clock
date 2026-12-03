@@ -17,7 +17,7 @@ The project is currently developed and tested primarily on the Kindle 7 (WP63GW)
 - **Weather** — Retrieves current weather information from [wttr.in](https://wttr.in/).
 - **Battery status** — Displays battery level and charging status with customizable icons.
 - **Time synchronization** — Synchronizes system time using NTP.
-- **Customizable layout** — Adjusts the relative sizes of the status, main, and secondary areas.
+- **Customizable layout** — Adjusts the relative sizes of the status, primary, and secondary areas.
 - **Customizable fonts** — Supports separate fonts and font scaling for different display areas.
 - **Power management** — Uses RTC wake alarms and memory suspend when available to reduce power consumption between screen updates.
 - **Configurable refresh** — Supports periodic screen flashing to help maintain e-ink display quality.
@@ -80,15 +80,15 @@ The following table describes the default values and validation rules for each o
 | `--timezone` | `UTC-0` | Non-empty string | Time zone used for displaying the clock. |
 | `--use-24-hour` | `1` | `0` or `1` | Use the 24-hour clock format (`0` to use the 12-hour format). |
 | `--status-font` | `fonts/Inter_24pt-Regular.ttf` | Path to an existing regular file | Font used in the status area. |
-| `--main-font` | `fonts/digital-7 (mono).ttf` | Path to an existing regular file | Font used in the main area. |
+| `--primary-font` | `fonts/digital-7 (mono).ttf` | Path to an existing regular file | Font used in the primary area. |
 | `--secondary-font` | `fonts/NotoSans-Regular.ttf` | Path to an existing regular file | Font used in the secondary area. |
 | `--status-size-factor` | `1` | Integer ≥ 1 | Relative size factor of the status area. |
-| `--main-size-factor` | `9` | Integer ≥ 1 | Relative size factor of the main area. |
+| `--primary-size-factor` | `9` | Integer ≥ 1 | Relative size factor of the primary area. |
 | `--secondary-size-factor` | `1` | Integer ≥ 1 | Relative size factor of the secondary area. |
-| `--main-layout-density` | `66` | Integer from 0 to 100 | Controls the internal layout density of the main area. |
+| `--primary-layout-density` | `66` | Integer from 0 to 100 | Controls the internal layout density of the primary area. |
 | `--status-image-size-scale` | `75` | Integer from 0 to 100 | Battery icon size as a percentage of the status area size. |
 | `--status-font-size-scale` | `60` | Integer from 0 to 100 | Status font size as a percentage of the status area size. |
-| `--main-font-size-scale` | `90` | Integer from 0 to 100 | Main font size as a percentage of the main area size. |
+| `--primary-font-size-scale` | `90` | Integer from 0 to 100 | Primary font size as a percentage of the primary area size. |
 | `--secondary-font-size-scale` | `90` | Integer from 0 to 100 | Secondary font size as a percentage of the secondary area size. |
 | `--show-battery` | `1` | `0` or `1` | Enable battery status display (`0` to disable). |
 | `--battery-image-unknown` | `images/battery-unknown.png` | Path to an existing regular file | Battery icon used when the battery state is unknown. |

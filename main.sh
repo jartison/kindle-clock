@@ -617,14 +617,14 @@ update() {
     local temperature
     local info
     local status_size
-    local main_size
+    local primary_size
     local secondary_size
     local status_image_size_max
     local status_image_size
     local status_font_size_max
     local status_font_size
-    local main_font_size_max
-    local main_font_size
+    local primary_font_size_max
+    local primary_font_size
     local secondary_font_size_max
     local secondary_font_size
     local battery_image_x
@@ -709,11 +709,11 @@ update() {
     fi
 
     # 3. Layout
-    status_size=$((SCREEN_HEIGHT * STATUS_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * MAIN_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
-    main_size=$((SCREEN_HEIGHT * MAIN_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * MAIN_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
-    secondary_size=$((SCREEN_HEIGHT * SECONDARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * MAIN_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
+    status_size=$((SCREEN_HEIGHT * STATUS_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
+    primary_size=$((SCREEN_HEIGHT * PRIMARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
+    secondary_size=$((SCREEN_HEIGHT * SECONDARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
 
-    # debug "status_size=$status_size, main_size=$main_size, secondary_size=$secondary_size"
+    # debug "status_size=$status_size, primary_size=$primary_size, secondary_size=$secondary_size"
 
     status_image_size_max="$status_size"
     status_image_size=$((status_image_size_max * STATUS_IMAGE_SIZE_SCALE / 100))
@@ -725,10 +725,10 @@ update() {
 
     # debug "status_font_size_max=$status_font_size_max, status_font_size=$status_font_size"
 
-    main_font_size_max="$main_size"
-    main_font_size=$((main_font_size_max * MAIN_FONT_SIZE_SCALE / 100))
+    primary_font_size_max="$primary_size"
+    primary_font_size=$((primary_font_size_max * PRIMARY_FONT_SIZE_SCALE / 100))
 
-    # debug "main_font_size_max=$main_font_size_max, main_font_size=$main_font_size"
+    # debug "primary_font_size_max=$primary_font_size_max, primary_font_size=$primary_font_size"
 
     secondary_font_size_max="$secondary_size"
     secondary_font_size=$((secondary_font_size_max * SECONDARY_FONT_SIZE_SCALE / 100))
@@ -758,19 +758,19 @@ update() {
         fi
     fi
 
-    # debug "Hour: top=$status_size, bottom=$((SCREEN_HEIGHT- (status_size + main_size * 2 * MAIN_LAYOUT_DENSITY / 100 + main_font_size * (100 - 2 * MAIN_LAYOUT_DENSITY) / 100)))"
+    # debug "Hour: top=$status_size, bottom=$((SCREEN_HEIGHT- (status_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100)))"
 
     if ! render \
-        -t "regular=$MAIN_FONT,px=$main_font_size,top=$status_size,bottom=$((SCREEN_HEIGHT - (status_size + main_size * 2 * MAIN_LAYOUT_DENSITY / 100 + main_font_size * (100 - 2 * MAIN_LAYOUT_DENSITY) / 100)))" \
+        -t "regular=$PRIMARY_FONT,px=$primary_font_size,top=$status_size,bottom=$((SCREEN_HEIGHT - (status_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100)))" \
         -mM "$hour"; then
         warning "Failed to render hour."
         render_status=1
     fi
 
-    # debug "Minute: top=$((SCREEN_HEIGHT - (secondary_size + main_size * 2 * MAIN_LAYOUT_DENSITY / 100 + main_font_size * (100 - 2 * MAIN_LAYOUT_DENSITY) / 100))), bottom=$secondary_size"
+    # debug "Minute: top=$((SCREEN_HEIGHT - (secondary_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100))), bottom=$secondary_size"
 
     if ! render \
-        -t "regular=$MAIN_FONT,px=$main_font_size,top=$((SCREEN_HEIGHT - (secondary_size + main_size * 2 * MAIN_LAYOUT_DENSITY / 100 + main_font_size * (100 - 2 * MAIN_LAYOUT_DENSITY) / 100))),bottom=$secondary_size" \
+        -t "regular=$PRIMARY_FONT,px=$primary_font_size,top=$((SCREEN_HEIGHT - (secondary_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100))),bottom=$secondary_size" \
         -mM "$minute"; then
         warning "Failed to render minute."
         render_status=1
@@ -1091,15 +1091,15 @@ init() {
 --timezone,UTC-0,validate_nonempty
 --use-24-hour,1,validate_boolean
 --status-font,$KINDLE_CLOCK_HOME/fonts/Inter_24pt-Regular.ttf,validate_file
---main-font,$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf,validate_file
+--primary-font,$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf,validate_file
 --secondary-font,$KINDLE_CLOCK_HOME/fonts/NotoSans-Regular.ttf,validate_file
 --status-size-factor,1,validate_gte=1
---main-size-factor,9,validate_gte=1
+--primary-size-factor,9,validate_gte=1
 --secondary-size-factor,1,validate_gte=1
---main-layout-density,66,validate_gte=0,validate_lte=100
+--primary-layout-density,66,validate_gte=0,validate_lte=100
 --status-image-size-scale,75,validate_gte=0,validate_lte=100
 --status-font-size-scale,60,validate_gte=0,validate_lte=100
---main-font-size-scale,90,validate_gte=0,validate_lte=100
+--primary-font-size-scale,90,validate_gte=0,validate_lte=100
 --secondary-font-size-scale,90,validate_gte=0,validate_lte=100
 --show-battery,1,validate_boolean
 --battery-image-unknown,$KINDLE_CLOCK_HOME/images/battery-unknown.png
@@ -1145,15 +1145,15 @@ init() {
     TIMEZONE=$(get_value "$parsed" "--timezone") || return 1
     USE_24_HOUR=$(get_value "$parsed" "--use-24-hour") || return 1
     STATUS_FONT=$(get_value "$parsed" "--status-font") || return 1
-    MAIN_FONT=$(get_value "$parsed" "--main-font") || return 1
+    PRIMARY_FONT=$(get_value "$parsed" "--primary-font") || return 1
     SECONDARY_FONT=$(get_value "$parsed" "--secondary-font") || return 1
     STATUS_SIZE_FACTOR=$(get_value "$parsed" "--status-size-factor") || return 1
-    MAIN_SIZE_FACTOR=$(get_value "$parsed" "--main-size-factor") || return 1
+    PRIMARY_SIZE_FACTOR=$(get_value "$parsed" "--primary-size-factor") || return 1
     SECONDARY_SIZE_FACTOR=$(get_value "$parsed" "--secondary-size-factor") || return 1
-    MAIN_LAYOUT_DENSITY=$(get_value "$parsed" "--main-layout-density") || return 1
+    PRIMARY_LAYOUT_DENSITY=$(get_value "$parsed" "--primary-layout-density") || return 1
     STATUS_IMAGE_SIZE_SCALE=$(get_value "$parsed" "--status-image-size-scale") || return 1
     STATUS_FONT_SIZE_SCALE=$(get_value "$parsed" "--status-font-size-scale") || return 1
-    MAIN_FONT_SIZE_SCALE=$(get_value "$parsed" "--main-font-size-scale") || return 1
+    PRIMARY_FONT_SIZE_SCALE=$(get_value "$parsed" "--primary-font-size-scale") || return 1
     SECONDARY_FONT_SIZE_SCALE=$(get_value "$parsed" "--secondary-font-size-scale") || return 1
 
     SHOW_BATTERY=$(get_value "$parsed" "--show-battery") || return 1
