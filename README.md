@@ -22,7 +22,7 @@ The project is currently developed and tested primarily on the Kindle 7 (WP63GW)
 - **Power management** — Uses RTC wake alarms and memory suspend when available to reduce power consumption between screen updates.
 - **Configurable refresh** — Supports periodic screen flashing to help maintain e-ink display quality.
 - **Wireless management** — Controls wireless connectivity for network tasks and can restore its original state on exit.
-- **Custom exit criterion** — Supports an external exit criterion checker for detecting device-specific events, such as a power button press during suspend.
+- **Custom expected wakeup checker** — Allows specifying an external checker to verify whether the device woke up as expected, using device-specific indicators such as power button IRQ activity. If not specified, the built-in checker verifies whether the device woke up at the expected time.
 
 ## Installation
 
@@ -40,10 +40,10 @@ The project is currently developed and tested primarily on the Kindle 7 (WP63GW)
    sh /mnt/us/extensions/kindle-clock/main.sh
    ```
 
-4. If you use an exit criterion checker, ensure that the script has executable permission:
+4. If you use an expected wakeup checker, ensure that the script has executable permission:
 
    ```sh
-   chmod +x /path/to/exit_criterion_checker.sh
+   chmod +x /path/to/expected_wakeup_checker.sh
    ```
 
 5. Launch Kindle Clock from KUAL.
@@ -67,14 +67,14 @@ Arguments use the `--option value` format. Each option and its value must be sup
 
 The following table describes the default values and validation rules for each option.
 
-| Option | Default | Valid values / rules | Description |
+| Option | Default | Constraints | Description |
 |---|---|---|---|
 | `--verbose` | `0` | `0` or `1` | Enable debug logging (`1` to enable). |
 | `--delay` | `0` | Integer ≥ 0 | Delay before starting the main loop, in seconds. |
 | `--language` | `en` | Non-empty string | Localization language identifier. |
 | `--max-cycles` | `-1` | Integer | Maximum number of display cycles. Values less than or equal to zero mean unlimited cycles. |
 | `--suspend-seconds` | `60` | Integer ≥ 10 | Base suspend interval, in seconds. |
-| `--exit-criterion-checker` | *(empty)* | Empty or path to an executable regular file | External script used to detect device-specific exit criterion. Empty disables exit criterion checking. |
+| `--expected-wakeup-checker` | *(empty)* | Empty or path to an executable regular file | Optional external script for verifying whether the device woke up as expected. If empty, the built-in checker, which verifies whether the device woke up at the expected time is used instead. |
 | `--flash-interval` | `30` | Integer ≥ 1 | Flash the screen on the first display cycle and every N refreshes thereafter. |
 | `--display-mode` | `system` | `light`, `dark`, or `system` | Display mode. `system` follows the Kindle system setting. |
 | `--timezone` | `UTC-0` | Non-empty string | Time zone used for displaying the clock. |
@@ -113,64 +113,86 @@ The following table describes the default values and validation rules for each o
 - Weather update settings are validated only when weather is enabled.
 - The default font and battery image paths are located under the Kindle Clock project directory.
 
-## Exit Criterion Checker
+## Expected Wakeup Checker
 
-The exit criterion checker is an optional external script used to detect device-specific events that should cause Kindle Clock to stop running.
+The expected wakeup checker verifies whether Kindle Clock woke up as expected. By default, `main.sh` uses a built-in checker that verifies whether the device woke up at the expected time.
 
-For example, on a Kindle device, a power button press during memory suspend may need to terminate the clock instead of allowing it to resume its normal update loop.
+An optional external script can be specified through `--expected-wakeup-checker` to provide an alternative checking mechanism based on device-specific indicators.
 
-Because hardware and firmware behavior can differ between Kindle models, this detection logic is kept outside `main.sh`. A device-specific checker can be supplied through `--exit-criterion-checker`, while the main application remains independent of the underlying hardware implementation.
+For example, on some Kindle models, a power button press during memory suspend can be detected by monitoring the power management chip's IRQ counters. If the counters increase, the wakeup is considered unexpected, and Kindle Clock stops running.
+
+This design allows different Kindle models to use hardware-specific wakeup detection without introducing device-dependent logic into `main.sh`.
 
 ### Execution Protocol
 
-When an exit criterion checker is configured, `main.sh` invokes it twice for each suspend cycle.
+For each suspend cycle, `main.sh` invokes the expected wakeup checker twice, using the same calling convention.
 
-**1. Before suspend: obtain a checkpoint**
+The checker is called with exactly one argument, which contains the previously obtained state. An empty argument indicates that no previous state is available and no comparison is required.
 
-The checker is called without arguments:
+**1. Before suspend: obtain the initial state**
+
+The checker is called with an empty argument:
 
 ```sh
-/path/to/exit_criterion_checker.sh
+/path/to/expected_wakeup_checker.sh ""
 ```
 
 It must:
 
-- Obtain the current state that will be used as a checkpoint.
-- Print that state to standard output.
-- Return `0` if the checkpoint was obtained successfully.
-- Return a non-zero status if the check could not be performed.
+- Obtain the current state to be used as a checkpoint.
+- Print the current state to standard output.
+- Return `0` to indicate that the state was obtained successfully.
+- Return any other non-zero status if the operation could not be performed.
+
+Since the argument is empty, no comparison is performed.
 
 The output is saved by `main.sh` and passed to the next invocation.
 
-**2. After resume: check for an exit criterion**
+**2. After wakeup: verify the wakeup**
 
-The checker is called with the previously obtained checkpoint as its only argument:
+The checker is called with the previously obtained state as its only argument:
 
 ```sh
-/path/to/exit_criterion_checker.sh "$previous_state"
+/path/to/expected_wakeup_checker.sh "$previous_state"
 ```
 
 It must:
 
 - Obtain the current state.
-- Compare it with the checkpoint supplied by `main.sh`.
-- Return `0` if no exit criterion is detected.
-- Return `2` if an exit criterion is detected.
+- Compare the current state with the previously obtained state.
+- Print the current state to standard output.
+- Return `0` if the wakeup is as expected.
+- Return `2` if the wakeup is unexpected.
 - Return any other non-zero status if the check could not be performed.
 
-The second invocation does not need to print a result. `main.sh` determines the outcome from the exit status.
+The output is saved by `main.sh` as the latest state.
+
+**Exit Status**
 
 | Exit status | Meaning |
 |---|---|
-| `0` | No exit criterion detected; continue running. |
-| `2` | Exit criterion detected; stop Kindle Clock. |
+| `0` | Expected wakeup; continue running. |
+| `2` | Unexpected wakeup; stop Kindle Clock. |
 | Any other non-zero value | Checker execution failed; treat it as an error. |
+
+**Standard Output**
+
+The checker must print the current state to standard output whenever it returns `0` or `2`. This allows `main.sh` to retain the latest state regardless of whether the wakeup was expected.
+
+No specific output format is required, as the state is treated as an opaque value by `main.sh`.
 
 ### Example: Kindle 7 Power Button Detection
 
-The following example illustrates an exit criterion checker for the Kindle 7 (WP63GW).
+The following example demonstrates an expected wakeup checker for the Kindle 7 (WP63GW).
 
-On this device, the power button press and release events can be observed through the IRQ counters in `/proc/interrupts`. The checker records both counters before suspend and compares them after resume. If either counter has increased, it reports an exit criterion
+On this device, power button press and release events can be detected by monitoring the corresponding IRQ counters in `/proc/interrupts`.
+
+Before suspend, the checker records both counters and outputs them as the current state. After wakeup, it compares the current counters with the previously recorded values. If either counter has increased, the wakeup is considered unexpected.
+
+In both cases, the checker outputs the current counter values to standard output and returns the appropriate exit status:
+
+- `0` if neither counter has increased, indicating an expected wakeup.
+- `2` if either counter has increased, indicating an unexpected wakeup.
 
 ```sh
 #!/bin/sh
@@ -213,6 +235,8 @@ main() {
     local press_count
     local rel_count
 
+    prev_state="$1"
+
     if ! state=$(get_irq_state); then
         state=""
         return 1
@@ -221,20 +245,17 @@ main() {
     press_count=${state%%,*}
     rel_count=${state#*,}
 
-    if [ "$#" -ge 1 ]; then
-        prev_state="$1"
+    if [ -n "$prev_state" ]; then
         prev_press_count=${prev_state%%,*}
         prev_rel_count=${prev_state#*,}
 
         if [ "$press_count" -gt "$prev_press_count" ] || [ "$rel_count" -gt "$prev_rel_count" ]; then
-            return 2
-        else
             printf "%s\n" "$state"
+            return 2
         fi
-    else
-        printf "%s\n" "$state"
     fi
 
+    printf "%s\n" "$state"
     return 0
 }
 
@@ -265,8 +286,6 @@ Network tasks are performed after each screen update when their respective updat
 ### Time Synchronization
 
 System time is synchronized using `ntpdate` and the configured NTP server.
-
-Default interval: **24 hours**.
 
 ### Weather Updates
 

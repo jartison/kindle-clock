@@ -38,6 +38,8 @@ main() {
     local press_count
     local rel_count
 
+    prev_state="$1"
+
     if ! state=$(get_irq_state); then
         state=""
         return 1
@@ -46,20 +48,17 @@ main() {
     press_count=${state%%,*}
     rel_count=${state#*,}
 
-    if [ "$#" -ge 1 ]; then
-        prev_state="$1"
+    if [ -n "$prev_state" ]; then
         prev_press_count=${prev_state%%,*}
         prev_rel_count=${prev_state#*,}
 
         if [ "$press_count" -gt "$prev_press_count" ] || [ "$rel_count" -gt "$prev_rel_count" ]; then
-            return 2
-        else
             printf "%s\n" "$state"
+            return 2
         fi
-    else
-        printf "%s\n" "$state"
     fi
 
+    printf "%s\n" "$state"
     return 0
 }
 

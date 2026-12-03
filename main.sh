@@ -181,13 +181,12 @@ get_screen_size() {
     printf '%s\n' "$screen_size"
 }
 
-get_rtc_wakealarm() {
-    local rtc_wakealarm
+get_rtc_dir() {
     local rtc_dir
     local wakeup_file
     local wakeup_state
 
-    rtc_wakealarm=""
+    rtc_dir=""
 
     for rtc_dir in /sys/class/rtc/rtc*; do
         [ -d "$rtc_dir" ] || continue
@@ -201,17 +200,34 @@ get_rtc_wakealarm() {
                 wakeup_state=$(cat "$wakeup_file")
             fi
 
-            debug "RTC: $rtc_dir wakeup=$wakeup_state"
-
             if [ "$wakeup_state" = "enabled" ]; then
-                rtc_wakealarm="$rtc_dir/wakealarm"
                 break
             fi
         fi
     done
 
-    printf '%s\n' "$rtc_wakealarm"
+    printf '%s\n' "$rtc_dir"
     return 0
+}
+
+reset_rtc_wakealarm() {
+    echo 0 > "$RTC_DIR"/wakealarm
+}
+
+set_rtc_wakealarm() {
+    echo "+$1" > "$RTC_DIR"/wakealarm
+}
+
+get_rtc_wakealarm() {
+    cat "$RTC_DIR"/wakealarm
+}
+
+get_rtc_since_epoch() {
+    cat "$RTC_DIR"/since_epoch
+}
+
+suspend_memory() {
+    echo mem > /sys/power/state
 }
 
 get_translations() {
@@ -615,7 +631,6 @@ update() {
     local battery_image_y
 
     # 1. Prepare data
-    render_hash=""
 
     if [ "$SHOW_BATTERY" -eq 1 ]; then
         if ! is_charging=$(get_is_charging); then
@@ -629,7 +644,6 @@ update() {
         fi
 
         debug "is_charging=$is_charging, battery_level=$battery_level"
-        render_hash=$(get_hash "$render_hash" "$is_charging" "$battery_level")
     fi
 
     if [ "$USE_24_HOUR" -eq 1 ]; then
@@ -650,15 +664,18 @@ update() {
     day="${time#*","}"
 
     debug "hour=$hour, minute=$minute, weekday=$weekday, day=$day"
-    render_hash=$(get_hash "$render_hash" "$hour" "$minute" "$weekday" "$day")
 
     if [ "$ENABLE_WEATHER" -eq 1 ]; then
         weather_condition="${WEATHER%%","*}"
         temperature="${WEATHER#*","}"
 
         debug "weather_condition=$weather_condition, temperature=$temperature"
-        render_hash=$(get_hash "$render_hash" "$weather_condition" "$temperature")
     fi
+
+    render_hash=$(get_hash "$SHOW_BATTERY" "$is_charging" "$battery_level" \
+        "$hour" "$minute" "$weekday" "$day" \
+        "$ENABLE_WEATHER" "$weather_condition" "$temperature"
+    )
 
     # debug "Render hash: old=$RENDER_HASH, new=$render_hash"
     if [ "$render_hash" = "$RENDER_HASH" ]; then
@@ -782,10 +799,10 @@ after_update() {
 suspend() {
     local current
     local suspend_duration
-    local expected_resume_at
-    local exit_criterion_check_status
-    local exit_criterion_check_state
-    local resume_at
+    local expected_rtc_wake_at
+    local rtc_wake_at
+    local expected_wakeup_checker_status
+    local expected_wakeup_checker_state
 
     current=$(date +%s)
     suspend_duration=$((SUSPEND_SECONDS - current % SUSPEND_SECONDS))
@@ -794,63 +811,67 @@ suspend() {
         suspend_duration=$((suspend_duration + SUSPEND_SECONDS))
     done
 
-    # debug "Resume in $suspend_duration seconds."
+    # debug " in $suspend_duration seconds."
 
-    # Since `date +%s` truncates the sub-second precision of the current time,
-    # add 1 second to the expected resume time calculated from it to prevent
-    # unintended early wakeup.
-    expected_resume_at=$((current + suspend_duration + 1))
-    debug "Expected resume at $expected_resume_at."
-
-    if [ -n "$EXIT_CRITERION_CHECKER" ]; then
-        exit_criterion_check_state=$("$EXIT_CRITERION_CHECKER")
-        exit_criterion_check_status=$?
-
-        if [ "$exit_criterion_check_status" -ne 0 ]; then
-            error "Failed to check exit."
-            exit_criterion_check_state=""
-            return 1
-        fi
+    if ! reset_rtc_wakealarm; then
+        error "Failed to reset RTC alarm."
+        return 1
     fi
 
-    if [ -n "$RTC_WAKEALARM" ]; then
-        if ! echo 0 > "$RTC_WAKEALARM"; then
-            error "Failed to clear RTC alarm."
-            return 1
-        fi
+    if ! set_rtc_wakealarm "$suspend_duration"; then
+        error "Failed to setup RTC alarm."
+        return 1
+    fi
 
-        if ! echo "+$suspend_duration" > "$RTC_WAKEALARM"; then
-            error "Failed to setup RTC alarm."
-            return 1
-        fi
+    if [ -n "$EXPECTED_WAKEUP_CHECKER" ]; then
+        expected_wakeup_checker_state=$("$EXPECTED_WAKEUP_CHECKER")
+        expected_wakeup_checker_status=$?
 
-        if ! echo mem > /sys/power/state; then
-            error "Failed to suspend memory."
+        if [ "$expected_wakeup_checker_status" -ne 0 ]; then
+            error "Failed to call expected wakeup checker."
+            expected_wakeup_checker_state=""
             return 1
         fi
+        debug "Expected wakeup checker state: $expected_wakeup_checker_state."
     else
-        sleep "$suspend_duration"
+        if ! expected_rtc_wake_at=$(get_rtc_wakealarm); then
+            error "Failed to get rtc wakealarm."
+            expected_rtc_wake_at=""
+            return 1
+        fi
+        debug "Expected RTC wake at $expected_rtc_wake_at."
     fi
 
-    resume_at=$(date +%s)
-    debug "Resumed at $resume_at."
+    if ! suspend_memory; then
+        error "Failed to suspend memory."
+        return 1
+    fi
 
-    if [ -n "$EXIT_CRITERION_CHECKER" ]; then
-        "$EXIT_CRITERION_CHECKER" "$exit_criterion_check_state"
-        exit_criterion_check_status=$?
+    if [ -n "$EXPECTED_WAKEUP_CHECKER" ]; then
+        expected_wakeup_checker_state=$("$EXPECTED_WAKEUP_CHECKER" "$expected_wakeup_checker_state")
+        expected_wakeup_checker_status=$?
 
-        if [ "$exit_criterion_check_status" -ne 0 ]; then
-            if [ "$exit_criterion_check_status" -eq 2 ]; then
-                warning "Exit criterion detected."
+        if [ "$expected_wakeup_checker_status" -ne 0 ] || [ "$expected_wakeup_checker_status" -eq 2 ]; then
+            debug "Expected wakeup checker state: $expected_wakeup_checker_state."
+
+            if [ "$expected_wakeup_checker_status" -eq 2 ]; then
+                warning "Unexpecetd wakeup detected."
                 return 2
-            else
-                error "Failed to check exit."
-                return 1
             fi
+        else
+            error "Failed to call expected wakeup checker."
+            return 1
         fi
     else
-        if [ "$resume_at" -lt "$expected_resume_at" ]; then
-            warning "Early resume detected."
+        if ! rtc_wake_at=$(get_rtc_since_epoch); then
+            error "Failed to get rtc since epoch."
+            return 1
+        fi
+
+        debug "RTC wake at: $rtc_wake_at"
+
+        if [ "$rtc_wake_at" -lt "$expected_rtc_wake_at" ]; then
+            warning "Early wake detected."
             return 2
         fi
     fi
@@ -1042,7 +1063,7 @@ EOF
 init() {
     local arg_configs
     local parsed
-    local exit_criterion_checker
+    local expected_wakeup_checker
     local battery_image_unknown
     local battery_image_charging
     local battery_image_full
@@ -1054,6 +1075,9 @@ init() {
     local weather_update_interval
     local weather_update_timeout
     local weather_location
+    local screen_size
+
+    # 1. Parse and validate arguments
 
     #region
     arg_configs="--verbose,0,validate_boolean
@@ -1061,7 +1085,7 @@ init() {
 --language,en,validate_nonempty
 --max-cycles,-1,validate_int
 --suspend-seconds,60,validate_gte=10
---exit-criterion-checker
+--expected-wakeup-checker
 --flash-interval,30,validate_gte=1
 --display-mode,system,validate_enum=light dark system
 --timezone,UTC-0,validate_nonempty
@@ -1107,13 +1131,13 @@ init() {
     MAX_CYCLES=$(get_value "$parsed" "--max-cycles") || return 1
     SUSPEND_SECONDS=$(get_value "$parsed" "--suspend-seconds") || return 1
 
-    exit_criterion_checker=$(get_value "$parsed" "--exit-criterion-checker") || return 1
-    if [ -n "$exit_criterion_checker" ]; then
-        if ! validate_exec "$exit_criterion_checker"; then
-            error "Failed to validate argument: --exit-criterion-checker."
+    expected_wakeup_checker=$(get_value "$parsed" "--expected-wakeup-checker") || return 1
+    if [ -n "$expected_wakeup_checker" ]; then
+        if ! validate_exec "$expected_wakeup_checker"; then
+            error "Failed to validate argument: --expected-wakeup-checker."
             return 1
         fi
-        EXIT_CRITERION_CHECKER="$exit_criterion_checker"
+        EXPECTED_WAKEUP_CHECKER="$expected_wakeup_checker"
     fi
 
     FLASH_INTERVAL=$(get_value "$parsed" "--flash-interval") || return 1
@@ -1221,20 +1245,18 @@ init() {
         WEATHER_LOCATION="$weather_location"
     fi
 
-    return 0
-}
+    # 2. Retrieve system information
+    if ! RTC_DIR=$(get_rtc_dir); then
+        error "Failed to get RTC dir."
+        RTC_DIR=""
+        return 1
+    fi 
+    info "RTC dir: $RTC_DIR"
 
-setup() {
-    local screen_size
-
-    RENDER_HASH=""
-    DIRTY=0
-    REFRESH_COUNT=0
-    SKIP_SUSPEND=0
-
-    TIME_UPDATE_AT=0
-    WEATHER_UPDATE_AT=0
-    WEATHER=""
+    if [ -z "$RTC_DIR" ]; then
+        error "RTC wakealarm not found."
+        return 1
+    fi
 
     if ! TRANSLATIONS=$(get_translations); then
         warning "Failed to get translations."
@@ -1247,35 +1269,18 @@ setup() {
     fi
     info "Weather language: $WEATHER_LANGUAGE"
 
-    if ! RTC_WAKEALARM=$(get_rtc_wakealarm); then
-        warning "Failed to get RTC wakealarm."
-        RTC_WAKEALARM=""
-    fi 
-    info "RTC wakealarm: $RTC_WAKEALARM"
-
-    # Save prevent screen saver
     if ! PREVENT_SCREEN_SAVER=$(get_prevent_screen_saver); then
         warning "Failed to get prevent screen saver."
         PREVENT_SCREEN_SAVER=""
     fi
     info "Prevent screen saver: $PREVENT_SCREEN_SAVER"
 
-    if ! set_prevent_screen_saver "1"; then
-        warning "Failed to set prevent screen saver: 1"
-    fi
-
-    # Save is time auto update enabled
     if ! IS_TIME_AUTO_UPDATE_ENABLED=$(get_is_time_auto_update_enabled); then
         warning "Failed to get is time auto update enabled."
         IS_TIME_AUTO_UPDATE_ENABLED=""
     fi
     info "Is time auto update enabled: $IS_TIME_AUTO_UPDATE_ENABLED"
 
-    if ! set_disable_time_auto_update; then
-        warning "Failed to set disable time auto update."
-    fi
-
-    # Save wireless enable
     if ! WIRELESS_ENABLE=$(get_wireless_enable); then
         warning "Failed to get wireless enable."
         WIRELESS_ENABLE=""
@@ -1292,34 +1297,51 @@ setup() {
     SCREEN_HEIGHT="${screen_size#*","}"
     info "Screen size: $SCREEN_HEIGHT * $SCREEN_WIDTH"
 
+    # 3. Initialize internal stat
+    RENDER_HASH=""
+    DIRTY=0
+    REFRESH_COUNT=0
+    SKIP_SUSPEND=0
+    TIME_UPDATE_AT=0
+    WEATHER_UPDATE_AT=0
+    WEATHER=""
+
+    return 0
+}
+
+setup() {
+    if ! set_prevent_screen_saver "1"; then
+        warning "Failed to set prevent screen saver: 1"
+    fi
+
+    if ! set_disable_time_auto_update; then
+        warning "Failed to set disable time auto update."
+    fi
+
     return 0
 }
 
 on_exit() {
     debug "Exiting."
 
-    # Clear RTC wakealarm
-    if [ -n "$RTC_WAKEALARM" ]; then
-        if ! echo 0 > "$RTC_WAKEALARM"; then
-            warning "Failed to clear RTC alarm."
+    if [ -n "$RTC_DIR" ]; then
+        if ! reset_rtc_wakealarm; then
+            warning "Failed to reset RTC alarm."
         fi
     fi
 
-    # Restore prevent screenersaver
     if [ -n "$PREVENT_SCREEN_SAVER" ]; then
         if ! set_prevent_screen_saver "$PREVENT_SCREEN_SAVER"; then
             warning "Failed to set prevent screen saver: $PREVENT_SCREEN_SAVER."
         fi
     fi
 
-    # Retore wireless enable
     if [ -n "$WIRELESS_ENABLE" ]; then
         if ! set_wireless_enable "$WIRELESS_ENABLE"; then
             warning "Failed to set wireless enable: $WIRELESS_ENABLE."
         fi
     fi
 
-    # Retore time auto update
     if [ -n "$IS_TIME_AUTO_UPDATE_ENABLED" ]; then
         case "$IS_TIME_AUTO_UPDATE_ENABLED" in
             "true")
