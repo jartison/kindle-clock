@@ -41,7 +41,6 @@ main() {
     prev_state="$1"
 
     if ! state=$(get_irq_state); then
-        state=""
         return 1
     fi
 

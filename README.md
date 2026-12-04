@@ -14,6 +14,7 @@ The project is currently developed and tested primarily on the Kindle 7 (WP63GW)
 
 - **12/24-hour format** — Supports both 12-hour and 24-hour clock formats.
 - **Display mode** — Supports light mode, dark mode, and following the Kindle system display mode.
+- **Configurable orientation** — Supports adjusting the screen orientation.
 - **Weather** — Retrieves current weather information from [wttr.in](https://wttr.in/).
 - **Battery status** — Displays battery level and charging status with customizable icons.
 - **Time synchronization** — Synchronizes system time using NTP.
@@ -22,7 +23,7 @@ The project is currently developed and tested primarily on the Kindle 7 (WP63GW)
 - **Power management** — Uses RTC wake alarms and memory suspend when available to reduce power consumption between screen updates.
 - **Configurable refresh** — Supports periodic screen flashing to help maintain e-ink display quality.
 - **Wireless management** — Controls wireless connectivity for network tasks and can restore its original state on exit.
-- **Custom expected wakeup checker** — Allows specifying an external checker to verify whether the device woke up as expected, using device-specific indicators such as power button IRQ activity. If not specified, the built-in checker verifies whether the device woke up at the expected time.
+- **Custom expected wakeup checker** — Allows specifying an external checker to verify whether the device woke up as expected, using device-specific indicators such as power button IRQ activity.
 
 ## Installation
 
@@ -52,6 +53,8 @@ The project is currently developed and tested primarily on the Kindle 7 (WP63GW)
 
 Kindle Clock accepts command-line arguments for configuring its behavior and appearance.
 
+Arguments use the `--option value` format. Each option and its value must be supplied as separate command-line arguments.
+
 Example:
 
 ```sh
@@ -60,8 +63,6 @@ sh /mnt/us/extensions/kindle-clock/main.sh \
     --timezone UTC-8 \
     --weather-location Beijing
 ```
-
-Arguments use the `--option value` format. Each option and its value must be supplied as separate command-line arguments.
 
 ### Command-line Options
 
@@ -74,22 +75,27 @@ The following table describes the default values and validation rules for each o
 | `--language` | `en` | Non-empty string | Localization language identifier. |
 | `--max-cycles` | `-1` | Integer | Maximum number of display cycles. Values less than or equal to zero mean unlimited cycles. |
 | `--suspend-seconds` | `60` | Integer ≥ 10 | Base suspend interval, in seconds. |
-| `--expected-wakeup-checker` | *(empty)* | Empty or path to an executable regular file | Optional external script for verifying whether the device woke up as expected. If empty, the built-in checker, which verifies whether the device woke up at the expected time is used instead. |
+| `--expected-wakeup-checker` | *(empty)* | Empty or path to an executable regular file | Optional external script for verifying whether the device woke up as expected. If empty, it is verified whether the device woke up at the expected time. |
 | `--flash-interval` | `30` | Integer ≥ 1 | Flash the screen on the first display cycle and every N refreshes thereafter. |
 | `--display-mode` | `system` | `light`, `dark`, or `system` | Display mode. `system` follows the Kindle system setting. |
+| `--framebuffer` | `fb0` | Non-empty string | Framebuffer device used for display operations. |
+| `--rotation-offset` | `3` | `0`, `1`, `2`, or `3` | Rotation offset applied to the framebuffer's default orientation. |
+| `--orientation` | `up` | `up`, `down`, `left`, or `right` | Desired clock display orientation. |
 | `--timezone` | `UTC-0` | Non-empty string | Time zone used for displaying the clock. |
 | `--use-24-hour` | `1` | `0` or `1` | Use the 24-hour clock format (`0` to use the 12-hour format). |
 | `--status-font` | `fonts/Inter_24pt-Regular.ttf` | Path to an existing regular file | Font used in the status area. |
 | `--primary-font` | `fonts/digital-7 (mono).ttf` | Path to an existing regular file | Font used in the primary area. |
 | `--secondary-font` | `fonts/NotoSans-Regular.ttf` | Path to an existing regular file | Font used in the secondary area. |
 | `--status-size-factor` | `1` | Integer ≥ 1 | Relative size factor of the status area. |
-| `--primary-size-factor` | `9` | Integer ≥ 1 | Relative size factor of the primary area. |
+| `--primary-size-factor` | `18` | Integer ≥ 1 | Relative size factor of the primary area. |
 | `--secondary-size-factor` | `1` | Integer ≥ 1 | Relative size factor of the secondary area. |
-| `--primary-layout-density` | `66` | Integer from 0 to 100 | Controls the internal layout density of the primary area. |
-| `--status-image-size-scale` | `75` | Integer from 0 to 100 | Battery icon size as a percentage of the status area size. |
-| `--status-font-size-scale` | `60` | Integer from 0 to 100 | Status font size as a percentage of the status area size. |
-| `--primary-font-size-scale` | `90` | Integer from 0 to 100 | Primary font size as a percentage of the primary area size. |
-| `--secondary-font-size-scale` | `90` | Integer from 0 to 100 | Secondary font size as a percentage of the secondary area size. |
+| `--battery-image-size-scale` | `75` | Integer from 0 to 100 | Battery icon size as a percentage of the status area size. |
+| `--battery-font-size-scale` | `60` | Integer from 0 to 100 | Battery text size as a percentage of the status area size. |
+| `--hour-font-size-scale` | `90` | Integer from 0 to 100 | Hour font size scale. |
+| `--hour-display-area-size-scale` | `50` | Integer from 0 to 100 | Hour display area size as a percentage of the available primary area dimension. |
+| `--minute-font-size-scale` | `90` | Integer from 0 to 100 | Minute font size scale. |
+| `--minute-display-area-size-scale` | `50` | Integer from 0 to 100 | Minute display area size as a percentage of the available primary area dimension. |
+| `--info-font-size-scale` | `90` | Integer from 0 to 100 | Font size scale for informational text. |
 | `--show-battery` | `1` | `0` or `1` | Enable battery status display (`0` to disable). |
 | `--battery-image-unknown` | `images/battery-unknown.png` | Path to an existing regular file | Battery icon used when the battery state is unknown. |
 | `--battery-image-charging` | `images/battery-charging.png` | Path to an existing regular file | Battery icon used while charging. |
@@ -113,9 +119,15 @@ The following table describes the default values and validation rules for each o
 - Weather update settings are validated only when weather is enabled.
 - The default font and battery image paths are located under the Kindle Clock project directory.
 
+### Starting and Stopping
+
+Launch Kindle Clock from KUAL.
+
+To stop Kindle Clock, press the power button. If no expected wakeup checker is specified, it is verified whether the device woke up at the expected time. In most cases, pressing the power button will cause the device to wake up earlier than expected, causing Kindle Clock to exit. However, other operations, such as connecting the charger or connecting the Kindle to a PC, may also cause an early wakeup. If you want Kindle Clock to exit only when the power button is pressed, you can implement and specify a custom expected wakeup checker to distinguish power button events from other wakeup events.
+
 ## Expected Wakeup Checker
 
-The expected wakeup checker verifies whether Kindle Clock woke up as expected. By default, `main.sh` uses a built-in checker that verifies whether the device woke up at the expected time.
+The expected wakeup checker verifies whether Kindle Clock woke up as expected. 
 
 An optional external script can be specified through `--expected-wakeup-checker` to provide an alternative checking mechanism based on device-specific indicators.
 

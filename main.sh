@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # ==========================================
-# Kindle Clock - Prototype v0.0.2
+# Kindle Clock - Prototype v0.0.3
 # Kindle 7 / WP63GW
 # ==========================================
 
@@ -26,23 +26,23 @@ log() {
 debug() {
     [ "${VERBOSE:-0}" -eq 1 ] || return 0
 
-    log DEBUG "$@"
+    log "DEBUG" "$@"
 }
 
 info() {
-    log INFO "$@"
+    log "INFO" "$@"
 }
 
 warning() {
-    log WARNING "$@"
+    log "WARNING" "$@"
 }
 
 error() {
-    log ERROR "$@"
+    log "ERROR" "$@"
 }
 
 critical() {
-    log CRITICAL "$@"
+    log "CRITICAL" "$@"
 }
 
 validate_int() {
@@ -154,16 +154,16 @@ validate_exec() {
     [ -f "$value" ] && [ -x "$value" ]
 }
 
-get_screen_size() {
+get_framebuffer_size() {
     local fbset_output
-    local screen_size
+    local framebuffer_size
 
-    if ! fbset_output=$(fbset -s); then
+    if ! fbset_output=$(fbset -fb "/dev/$FRAMEBUFFER" -s); then
         error "Failed to call fbset."
         return 1
     fi
 
-    if ! screen_size=$(printf '%s\n' "$fbset_output" |
+    if ! framebuffer_size=$(printf '%s\n' "$fbset_output" |
         awk '/geometry/ && NF >= 4 {
             printf "%s,%s\n", $2, $3
             found = 1
@@ -178,15 +178,16 @@ get_screen_size() {
         return 1
     fi
 
-    printf '%s\n' "$screen_size"
+    printf '%s\n' "$framebuffer_size"
 }
 
 get_rtc_dir() {
     local rtc_dir
     local wakeup_file
     local wakeup_state
+    local founded
 
-    rtc_dir=""
+    founded=""
 
     for rtc_dir in /sys/class/rtc/rtc*; do
         [ -d "$rtc_dir" ] || continue
@@ -201,12 +202,13 @@ get_rtc_dir() {
             fi
 
             if [ "$wakeup_state" = "enabled" ]; then
+                founded="$rtc_dir"
                 break
             fi
         fi
     done
 
-    printf '%s\n' "$rtc_dir"
+    printf '%s\n' "$founded"
     return 0
 }
 
@@ -232,28 +234,38 @@ suspend_memory() {
 
 get_translations() {
     local translations_file
+    local translations
 
     translations_file="$KINDLE_CLOCK_HOME/languages/$LANGUAGE.txt"
 
-    if ! cat "$translations_file"; then
+    if ! translations=$(cat "$translations_file"); then
         error "Failed to read $translations_file."
         return 1
     fi
 
+    printf '%s\n' "$translations"
     return 0
 }
 
 get_wttr_language() {
     local wttr_languages_file
     local wttr_languages
+    local wttr_language
 
     wttr_languages_file="$KINDLE_CLOCK_HOME/config/wttr-languages.txt"
 
     if ! wttr_languages=$(cat "$wttr_languages_file"); then
         error "Failed to read $wttr_languages_file."
+        return 1
     fi
 
-    get_value "$wttr_languages" "$LANGUAGE" ""
+    if ! wttr_language=$(get_value "$wttr_languages" "$LANGUAGE" ""); then
+        error "Failed to get value: $LANGUAGE."
+        return 1
+    fi
+
+    printf '%s\n' "$wttr_language"
+    return 0
 }
 
 get_prevent_screen_saver() {
@@ -262,6 +274,14 @@ get_prevent_screen_saver() {
 
 set_prevent_screen_saver() {
     lipc-set-prop com.lab126.powerd preventScreenSaver "$1"
+}
+
+get_wireless_enable() {
+    lipc-get-prop com.lab126.cmd wirelessEnable
+}
+
+set_wireless_enable() {
+    lipc-set-prop com.lab126.cmd wirelessEnable "$1"
 }
 
 get_is_time_auto_update_enabled() {
@@ -276,12 +296,12 @@ set_disable_time_auto_update() {
     lipc-set-prop com.lab126.system disableTimeAutoUpdate ""
 }
 
-get_wireless_enable() {
-    lipc-get-prop com.lab126.cmd wirelessEnable
+get_rotation() {
+    cat "/sys/class/graphics/$FRAMEBUFFER/rotate"
 }
 
-set_wireless_enable() {
-    lipc-set-prop com.lab126.cmd wirelessEnable "$1"
+set_rotation() {
+    echo "$1" > "/sys/class/graphics/$FRAMEBUFFER/rotate"
 }
 
 get_battery_level() {
@@ -306,8 +326,8 @@ update_weather() {
 
     url="https://wttr.in/$WEATHER_LOCATION?format=%C,%t"
 
-    if [ -n "$WEATHER_LANGUAGE" ]; then
-        url="$url&lang=$WEATHER_LANGUAGE"
+    if [ -n "$WTTR_LANGUAGE" ]; then
+        url="$url&lang=$WTTR_LANGUAGE"
     fi
 
     if ! weather=$(curl -s -f -m "$WEATHER_UPDATE_TIMEOUT" "$url"); then
@@ -452,13 +472,13 @@ run_network_tasks() {
 
 to_weekday_key() {
     case "$1" in
-        "0") printf '%s\n' "SUNDAY" ;;
-        "1") printf '%s\n' "MONDAY" ;;
-        "2") printf '%s\n' "TUESDAY" ;;
-        "3") printf '%s\n' "WEDNESDAY" ;;
-        "4") printf '%s\n' "THURSDAY" ;;
-        "5") printf '%s\n' "FRIDAY" ;;
-        "6") printf '%s\n' "SATURDAY" ;;
+        0) printf '%s\n' "SUNDAY" ;;
+        1) printf '%s\n' "MONDAY" ;;
+        2) printf '%s\n' "TUESDAY" ;;
+        3) printf '%s\n' "WEDNESDAY" ;;
+        4) printf '%s\n' "THURSDAY" ;;
+        5) printf '%s\n' "FRIDAY" ;;
+        6) printf '%s\n' "SATURDAY" ;;
         *) return 1 ;;
     esac
 
@@ -492,7 +512,7 @@ get_value() {
         fi
 
         case "$item" in
-            *"="*)
+            *=*)
                 _key="${item%%"="*}"
                 _value="${item#*"="}"
                 ;;
@@ -570,15 +590,18 @@ present() {
     nightmode_option=""
 
     case "$DISPLAY_MODE" in
-        "light")
+        light)
             ;;
-        "dark")
+        dark)
             nightmode_option="-H"
             ;;
-        "system")
+        system)
             if ! epdc_mode=$(get_epdc_mode); then
                 warning "Failed to get epdc mode."
-            elif [ "$epdc_mode" = "Y8INV" ]; then
+                epdc_mode=""
+            fi
+
+            if [ "$epdc_mode" = "Y8INV" ]; then
                 nightmode_option="-H"
             fi
             ;;
@@ -616,19 +639,38 @@ update() {
     local weather_condition
     local temperature
     local info
+    local vp_width
+    local vp_height
     local status_size
     local primary_size
     local secondary_size
-    local status_image_size_max
-    local status_image_size
-    local status_font_size_max
-    local status_font_size
-    local primary_font_size_max
-    local primary_font_size
-    local secondary_font_size_max
-    local secondary_font_size
+    local battery_image_size_max
+    local battery_image_size
     local battery_image_x
     local battery_image_y
+    local battery_font_size_max
+    local battery_font_size
+    local battery_text_bottom
+    local battery_text_left
+    local hour_font_size_max
+    local hour_font_size
+    local hour_display_area_size_max
+    local hour_display_area_size
+    local hour_text_top
+    local hour_text_bottom
+    local hour_text_left
+    local hour_text_right
+    local minute_font_size_max
+    local minute_font_size
+    local minute_display_area_size_max
+    local minute_display_area_size
+    local minute_text_top
+    local minute_text_bottom
+    local minute_text_left
+    local minute_text_right
+    local info_font_size_max
+    local info_font_size
+    local info_text_top
 
     # 1. Prepare data
 
@@ -709,31 +751,121 @@ update() {
     fi
 
     # 3. Layout
-    status_size=$((SCREEN_HEIGHT * STATUS_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
-    primary_size=$((SCREEN_HEIGHT * PRIMARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
-    secondary_size=$((SCREEN_HEIGHT * SECONDARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + 2 * PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
 
-    # debug "status_size=$status_size, primary_size=$primary_size, secondary_size=$secondary_size"
+    case "$ORIENTATION" in
+        up|down)
+            vp_width="${FRAMEBUFFER_SIZE%%","*}"
+            vp_height="${FRAMEBUFFER_SIZE#*","}"
+            ;;
+        left|right)
+            vp_height="${FRAMEBUFFER_SIZE%%","*}"
+            vp_width="${FRAMEBUFFER_SIZE#*","}"
+            ;;
+        *)
+            warning "Unsupported orientation: $ORIENTATION."
+            return 1
+            ;;
+    esac
 
-    status_image_size_max="$status_size"
-    status_image_size=$((status_image_size_max * STATUS_IMAGE_SIZE_SCALE / 100))
+    debug "vp_width=$vp_width, vp_height=$vp_height"
 
-    # debug "status_image_size_max=$status_image_size_max, status_image_size=$status_image_size"
+    status_size=$((vp_height * STATUS_SIZE_FACTOR / (STATUS_SIZE_FACTOR + PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
+    primary_size=$((vp_height * PRIMARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
+    secondary_size=$((vp_height * SECONDARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
 
-    status_font_size_max="$status_size"
-    status_font_size=$((status_font_size_max * STATUS_FONT_SIZE_SCALE / 100))
+    debug "status_size=$status_size, primary_size=$primary_size, secondary_size=$secondary_size"
 
-    # debug "status_font_size_max=$status_font_size_max, status_font_size=$status_font_size"
+    if [ "$SHOW_BATTERY" -eq 1 ]; then
+        battery_image_size_max="$status_size"
+        battery_image_size=$((battery_image_size_max * BATTERY_IMAGE_SIZE_SCALE / 100))
 
-    primary_font_size_max="$primary_size"
-    primary_font_size=$((primary_font_size_max * PRIMARY_FONT_SIZE_SCALE / 100))
+        debug "battery_image_size_max=$battery_image_size_max, battery_image_size=$battery_image_size"
 
-    # debug "primary_font_size_max=$primary_font_size_max, primary_font_size=$primary_font_size"
+        battery_image_x=$(((status_size - battery_image_size) / 2))
+        battery_image_y=$(((status_size - battery_image_size) / 2))
 
-    secondary_font_size_max="$secondary_size"
-    secondary_font_size=$((secondary_font_size_max * SECONDARY_FONT_SIZE_SCALE / 100))
+        debug "battery_image_x=$battery_image_x, battery_image_y=$battery_image_y"
 
-    # debug "secondary_font_size_max=$secondary_font_size_max, secondary_font_size=$secondary_font_size"
+        battery_text_bottom=$((vp_height - status_size))
+        battery_text_left="$status_size"
+
+        debug "battery_text_bottom=$battery_text_bottom, battery_text_left=$battery_text_left"
+
+        battery_font_size_max="$status_size"
+        battery_font_size=$((battery_font_size_max * BATTERY_FONT_SIZE_SCALE / 100))
+
+        debug "battery_font_size_max=$battery_font_size_max, battery_font_size=$battery_font_size"
+    fi
+
+    hour_font_size_max="$((primary_size / 2))"
+    hour_font_size=$((hour_font_size_max * HOUR_FONT_SIZE_SCALE / 100))
+
+    debug "hour_font_size_max=$hour_font_size_max, hour_font_size=$hour_font_size"
+
+    minute_font_size_max="$((primary_size / 2))"
+    minute_font_size=$((minute_font_size_max * MINUTE_FONT_SIZE_SCALE / 100))
+
+    debug "minute_font_size_max=$minute_font_size_max, minute_font_size=$minute_font_size"
+
+    case "$ORIENTATION" in
+        up|down)
+            hour_display_area_size_max="$primary_size"
+            hour_display_area_size=$((hour_display_area_size_max * HOUR_DISPLAY_AREA_SIZE_SCALE / 100))
+
+            debug "hour_display_area_size_max=$hour_display_area_size_max, hour_display_area_size=$hour_display_area_size"
+
+            minute_display_area_size_max="$primary_size"
+            minute_display_area_size=$((minute_display_area_size_max * MINUTE_DISPLAY_AREA_SIZE_SCALE / 100))
+
+            debug "minute_display_area_size_max=$minute_display_area_size_max, minute_display_area_size=$minute_display_area_size"
+
+            hour_text_top="$status_size"
+            hour_text_bottom=$((vp_height - (status_size + hour_display_area_size)))
+            hour_text_left=0
+            hour_text_right=0
+
+            minute_text_top=$((vp_height - (secondary_size + minute_display_area_size)))
+            minute_text_bottom="$secondary_size"
+            minute_text_left=0
+            minute_text_right=0
+            ;;
+        left|right)
+            hour_display_area_size_max="$vp_width"
+            hour_display_area_size=$((hour_display_area_size_max * HOUR_DISPLAY_AREA_SIZE_SCALE / 100))
+
+            debug "hour_display_area_size_max=$hour_display_area_size_max, hour_display_area_size=$hour_display_area_size"
+
+            minute_display_area_size_max="$vp_width"
+            minute_display_area_size=$((minute_display_area_size_max * MINUTE_DISPLAY_AREA_SIZE_SCALE / 100))
+
+            debug "minute_display_area_size_max=$minute_display_area_size_max, minute_display_area_size=$minute_display_area_size"
+
+            hour_text_top="$status_size"
+            hour_text_bottom="$secondary_size"
+            hour_text_left=0
+            hour_text_right=$((vp_width - hour_display_area_size))
+
+            minute_text_top="$status_size"
+            minute_text_bottom="$secondary_size"
+            minute_text_left=$((vp_width - minute_display_area_size))
+            minute_text_right=0
+            ;;
+        *)
+            warning "Unsupported orientation: $ORIENTATION."
+            return 1
+            ;;
+    esac
+
+    debug "hour_text_top=$hour_text_top, hour_text_bottom=$hour_text_bottom, hour_text_left=$hour_text_left, hour_text_right=$hour_text_right"
+    debug "minute_text_top=$minute_text_top, minute_text_bottom=$minute_text_bottom, minute_text_left=$minute_text_left, minute_text_right=$minute_text_right"
+
+    info_font_size_max="$secondary_size"
+    info_font_size=$((info_font_size_max * INFO_FONT_SIZE_SCALE / 100))
+
+    debug "info_font_size_max=$info_font_size_max, info_font_size=$info_font_size"
+
+    info_text_top=$((vp_height - secondary_size))
+    debug "info_text_top=$info_text_top"
 
     # 4. Render
     render_status=0
@@ -745,39 +877,36 @@ update() {
 
     if [ "$SHOW_BATTERY" -eq 1 ]; then
         if ! render \
-            -g "file=$battery_image,x=$(((status_size - status_image_size) / 2)),y=$(((status_size - status_image_size) / 2)),w=$status_image_size,h=$status_image_size" ; then
+            -g "file=$battery_image,x=$battery_image_x,y=$battery_image_y,w=$battery_image_size,h=$battery_image_size" ; then
             warning "Failed to render battery icon."
             render_status=1
         fi
 
         if ! render \
-            -t "regular=$STATUS_FONT,px=$status_font_size,bottom=$((SCREEN_HEIGHT - status_size)),left=$status_size" \
+            -t "regular=$STATUS_FONT,px=$battery_font_size,bottom=$battery_text_bottom,left=$battery_text_left" \
             -M "${battery_level:+"$battery_level%"}"; then
             warning "Failed to render battery level."
             render_status=1
         fi
     fi
 
-    # debug "Hour: top=$status_size, bottom=$((SCREEN_HEIGHT- (status_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100)))"
 
     if ! render \
-        -t "regular=$PRIMARY_FONT,px=$primary_font_size,top=$status_size,bottom=$((SCREEN_HEIGHT - (status_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100)))" \
+        -t "regular=$PRIMARY_FONT,px=$hour_font_size,top=$hour_text_top,bottom=$hour_text_bottom,left=$hour_text_left,right=$hour_text_right" \
         -mM "$hour"; then
         warning "Failed to render hour."
         render_status=1
     fi
 
-    # debug "Minute: top=$((SCREEN_HEIGHT - (secondary_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100))), bottom=$secondary_size"
-
     if ! render \
-        -t "regular=$PRIMARY_FONT,px=$primary_font_size,top=$((SCREEN_HEIGHT - (secondary_size + primary_size * 2 * PRIMARY_LAYOUT_DENSITY / 100 + primary_font_size * (100 - 2 * PRIMARY_LAYOUT_DENSITY) / 100))),bottom=$secondary_size" \
+        -t "regular=$PRIMARY_FONT,px=$minute_font_size,top=$minute_text_top,bottom=$minute_text_bottom,left=$minute_text_left,right=$minute_text_right" \
         -mM "$minute"; then
         warning "Failed to render minute."
         render_status=1
     fi
 
     if ! render \
-        -t "regular=$SECONDARY_FONT,px=$secondary_font_size,top=$((SCREEN_HEIGHT - secondary_size))" \
+        -t "regular=$SECONDARY_FONT,px=$info_font_size,top=$info_text_top" \
         -mM "$info"; then
         warning "Failed to render info."
         render_status=1
@@ -829,14 +958,12 @@ suspend() {
 
         if [ "$expected_wakeup_checker_status" -ne 0 ]; then
             error "Failed to call expected wakeup checker."
-            expected_wakeup_checker_state=""
             return 1
         fi
         debug "Expected wakeup checker state: $expected_wakeup_checker_state."
     else
         if ! expected_rtc_wake_at=$(get_rtc_wakealarm); then
             error "Failed to get rtc wakealarm."
-            expected_rtc_wake_at=""
             return 1
         fi
         debug "Expected RTC wake at $expected_rtc_wake_at."
@@ -983,7 +1110,7 @@ parse_args() {
         fi
 
         case "$config" in
-            *","*)
+            *,*)
                 arg="${config%%","*}"
                 config="${config#*","}"
                 ;;
@@ -994,7 +1121,7 @@ parse_args() {
         esac
 
         case "$config" in
-            *","*)
+            *,*)
                 default="${config%%","*}"
                 validator_configs="${config#*","}"
                 ;;
@@ -1011,7 +1138,7 @@ parse_args() {
 
         while [ -n "$validator_configs" ]; do
             case "$validator_configs" in
-                *","*)
+                *,*)
                     validator_config="${validator_configs%%","*}"
                     validator_configs="${validator_configs#*","}"
                     ;;
@@ -1026,7 +1153,7 @@ parse_args() {
             fi
 
             case "$validator_config" in
-                *"="*)
+                *=*)
                     validator="${validator_config%%"="*}"
                     validator_args="${validator_config#*"="}"
                     ;;
@@ -1075,7 +1202,6 @@ init() {
     local weather_update_interval
     local weather_update_timeout
     local weather_location
-    local screen_size
 
     # 1. Parse and validate arguments
 
@@ -1088,19 +1214,24 @@ init() {
 --expected-wakeup-checker
 --flash-interval,30,validate_gte=1
 --display-mode,system,validate_enum=light dark system
+--framebuffer,fb0,validate_nonempty
+--rotation-offset,3,validate_enum=0 1 2 3
+--orientation,up,validate_enum=up down left right
 --timezone,UTC-0,validate_nonempty
 --use-24-hour,1,validate_boolean
 --status-font,$KINDLE_CLOCK_HOME/fonts/Inter_24pt-Regular.ttf,validate_file
 --primary-font,$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf,validate_file
 --secondary-font,$KINDLE_CLOCK_HOME/fonts/NotoSans-Regular.ttf,validate_file
 --status-size-factor,1,validate_gte=1
---primary-size-factor,9,validate_gte=1
+--primary-size-factor,18,validate_gte=1
 --secondary-size-factor,1,validate_gte=1
---primary-layout-density,66,validate_gte=0,validate_lte=100
---status-image-size-scale,75,validate_gte=0,validate_lte=100
---status-font-size-scale,60,validate_gte=0,validate_lte=100
---primary-font-size-scale,90,validate_gte=0,validate_lte=100
---secondary-font-size-scale,90,validate_gte=0,validate_lte=100
+--battery-image-size-scale,75,validate_gte=0,validate_lte=100
+--battery-font-size-scale,60,validate_gte=0,validate_lte=100
+--hour-font-size-scale,90,validate_gte=0,validate_lte=100
+--hour-display-area-size-scale,50,validate_gte=0,validate_lte=100
+--minute-font-size-scale,90,validate_gte=0,validate_lte=100
+--minute-display-area-size-scale,50,validate_gte=0,validate_lte=100
+--info-font-size-scale,90,validate_gte=0,validate_lte=100
 --show-battery,1,validate_boolean
 --battery-image-unknown,$KINDLE_CLOCK_HOME/images/battery-unknown.png
 --battery-image-charging,$KINDLE_CLOCK_HOME/images/battery-charging.png
@@ -1125,11 +1256,11 @@ init() {
         return 1
     fi
 
-    VERBOSE=$(get_value "$parsed" "--verbose") || return 1
-    DELAY=$(get_value "$parsed" "--delay") || return 1
-    LANGUAGE=$(get_value "$parsed" "--language") || return 1
-    MAX_CYCLES=$(get_value "$parsed" "--max-cycles") || return 1
-    SUSPEND_SECONDS=$(get_value "$parsed" "--suspend-seconds") || return 1
+    VERBOSE=$(get_value "$parsed" "--verbose") || { VERBOSE=""; return 1; }
+    DELAY=$(get_value "$parsed" "--delay") || { DELAY=""; return 1; }
+    LANGUAGE=$(get_value "$parsed" "--language") || { LANGUAGE=""; return 1; }
+    MAX_CYCLES=$(get_value "$parsed" "--max-cycles") || { MAX_CYCLES=""; return 1; }
+    SUSPEND_SECONDS=$(get_value "$parsed" "--suspend-seconds") || { SUSPEND_SECONDS=""; return 1; }
 
     expected_wakeup_checker=$(get_value "$parsed" "--expected-wakeup-checker") || return 1
     if [ -n "$expected_wakeup_checker" ]; then
@@ -1140,23 +1271,28 @@ init() {
         EXPECTED_WAKEUP_CHECKER="$expected_wakeup_checker"
     fi
 
-    FLASH_INTERVAL=$(get_value "$parsed" "--flash-interval") || return 1
-    DISPLAY_MODE=$(get_value "$parsed" "--display-mode") || return 1
-    TIMEZONE=$(get_value "$parsed" "--timezone") || return 1
-    USE_24_HOUR=$(get_value "$parsed" "--use-24-hour") || return 1
-    STATUS_FONT=$(get_value "$parsed" "--status-font") || return 1
-    PRIMARY_FONT=$(get_value "$parsed" "--primary-font") || return 1
-    SECONDARY_FONT=$(get_value "$parsed" "--secondary-font") || return 1
-    STATUS_SIZE_FACTOR=$(get_value "$parsed" "--status-size-factor") || return 1
-    PRIMARY_SIZE_FACTOR=$(get_value "$parsed" "--primary-size-factor") || return 1
-    SECONDARY_SIZE_FACTOR=$(get_value "$parsed" "--secondary-size-factor") || return 1
-    PRIMARY_LAYOUT_DENSITY=$(get_value "$parsed" "--primary-layout-density") || return 1
-    STATUS_IMAGE_SIZE_SCALE=$(get_value "$parsed" "--status-image-size-scale") || return 1
-    STATUS_FONT_SIZE_SCALE=$(get_value "$parsed" "--status-font-size-scale") || return 1
-    PRIMARY_FONT_SIZE_SCALE=$(get_value "$parsed" "--primary-font-size-scale") || return 1
-    SECONDARY_FONT_SIZE_SCALE=$(get_value "$parsed" "--secondary-font-size-scale") || return 1
+    FLASH_INTERVAL=$(get_value "$parsed" "--flash-interval") || { FLASH_INTERVAL=""; return 1; }
+    DISPLAY_MODE=$(get_value "$parsed" "--display-mode") || { DISPLAY_MODE=""; return 1; }
+    FRAMEBUFFER=$(get_value "$parsed" "--framebuffer") || { FRAMEBUFFER=""; return 1; }
+    ROTATION_OFFSET=$(get_value "$parsed" "--rotation-offset") || { ROTATION_OFFSET=""; return 1; }
+    ORIENTATION=$(get_value "$parsed" "--orientation") || { ORIENTATION=""; return 1; }
+    TIMEZONE=$(get_value "$parsed" "--timezone") || { TIMEZONE=""; return 1; }
+    USE_24_HOUR=$(get_value "$parsed" "--use-24-hour") || { USE_24_HOUR=""; return 1; }
+    STATUS_FONT=$(get_value "$parsed" "--status-font") || { STATUS_FONT=""; return 1; }
+    PRIMARY_FONT=$(get_value "$parsed" "--primary-font") || { PRIMARY_FONT=""; return 1; }
+    SECONDARY_FONT=$(get_value "$parsed" "--secondary-font") || { SECONDARY_FONT=""; return 1; }
+    STATUS_SIZE_FACTOR=$(get_value "$parsed" "--status-size-factor") || { STATUS_SIZE_FACTOR=""; return 1; }
+    PRIMARY_SIZE_FACTOR=$(get_value "$parsed" "--primary-size-factor") || { PRIMARY_SIZE_FACTOR=""; return 1; }
+    SECONDARY_SIZE_FACTOR=$(get_value "$parsed" "--secondary-size-factor") || { SECONDARY_SIZE_FACTOR=""; return 1; }
+    BATTERY_IMAGE_SIZE_SCALE=$(get_value "$parsed" "--battery-image-size-scale") || { BATTERY_IMAGE_SIZE_SCALE=""; return 1; }
+    BATTERY_FONT_SIZE_SCALE=$(get_value "$parsed" "--battery-font-size-scale") || { BATTERY_FONT_SIZE_SCALE=""; return 1; }
+    HOUR_FONT_SIZE_SCALE=$(get_value "$parsed" "--hour-font-size-scale") || { HOUR_FONT_SIZE_SCALE=""; return 1; }
+    HOUR_DISPLAY_AREA_SIZE_SCALE=$(get_value "$parsed" "--hour-display-area-size-scale") || { HOUR_DISPLAY_AREA_SIZE_SCALE=""; return 1; }
+    MINUTE_FONT_SIZE_SCALE=$(get_value "$parsed" "--minute-font-size-scale") || { MINUTE_FONT_SIZE_SCALE=""; return 1; }
+    MINUTE_DISPLAY_AREA_SIZE_SCALE=$(get_value "$parsed" "--minute-display-area-size-scale") || { MINUTE_DISPLAY_AREA_SIZE_SCALE=""; return 1; }
+    INFO_FONT_SIZE_SCALE=$(get_value "$parsed" "--info-font-size-scale") || { INFO_FONT_SIZE_SCALE=""; return 1; }
 
-    SHOW_BATTERY=$(get_value "$parsed" "--show-battery") || return 1
+    SHOW_BATTERY=$(get_value "$parsed" "--show-battery") || { SHOW_BATTERY=""; return 1; }
     battery_image_unknown=$(get_value "$parsed" "--battery-image-unknown") || return 1
     battery_image_charging=$(get_value "$parsed" "--battery-image-charging") || return 1
     battery_image_full=$(get_value "$parsed" "--battery-image-full") || return 1
@@ -1202,11 +1338,11 @@ init() {
         BATTERY_IMAGE_WARNING="$battery_image_warning"
     fi
 
-    KEEP_WIRELESS_ENABLED=$(get_value "$parsed" "--keep-wireless-enabled") || return 1
-    WIRELESS_CONNECT_TIMEOUT=$(get_value "$parsed" "--wireless-connect-timeout") || return 1
-    WIRELESS_RECONNECT_COUNT=$(get_value "$parsed" "--wireless-reconnect-count") || return 1
+    KEEP_WIRELESS_ENABLED=$(get_value "$parsed" "--keep-wireless-enabled") || { KEEP_WIRELESS_ENABLED=""; return 1; }
+    WIRELESS_CONNECT_TIMEOUT=$(get_value "$parsed" "--wireless-connect-timeout") || { WIRELESS_CONNECT_TIMEOUT=""; return 1; }
+    WIRELESS_RECONNECT_COUNT=$(get_value "$parsed" "--wireless-reconnect-count") || { WIRELESS_RECONNECT_COUNT=""; return 1; }
 
-    ENABLE_TIME_UPDATE=$(get_value "$parsed" "--enable-time-update") || return 1
+    ENABLE_TIME_UPDATE=$(get_value "$parsed" "--enable-time-update") || { ENABLE_TIME_UPDATE=""; return 1; }
     time_update_interval=$(get_value "$parsed" "--time-update-interval") || return 1
     ntp_server=$(get_value "$parsed" "--ntp-server") || return 1
 
@@ -1224,7 +1360,7 @@ init() {
         NTP_SERVER="$ntp_server"
     fi
 
-    ENABLE_WEATHER=$(get_value "$parsed" "--enable-weather") || return 1
+    ENABLE_WEATHER=$(get_value "$parsed" "--enable-weather") || { ENABLE_WEATHER=""; return 1; }
     weather_update_interval=$(get_value "$parsed" "--weather-update-interval") || return 1
     weather_update_timeout=$(get_value "$parsed" "--weather-update-timeout") || return 1
     weather_location=$(get_value "$parsed" "--weather-location") || return 1
@@ -1251,23 +1387,24 @@ init() {
         RTC_DIR=""
         return 1
     fi 
-    info "RTC dir: $RTC_DIR"
 
     if [ -z "$RTC_DIR" ]; then
         error "RTC wakealarm not found."
         return 1
     fi
 
+    info "RTC dir: $RTC_DIR"
+
     if ! TRANSLATIONS=$(get_translations); then
         warning "Failed to get translations."
         TRANSLATIONS=""
     fi
 
-    if ! WEATHER_LANGUAGE=$(get_wttr_language); then
+    if ! WTTR_LANGUAGE=$(get_wttr_language); then
         warning "Failed to get WTTR language."
-        WEATHER_LANGUAGE=""
+        WTTR_LANGUAGE=""
     fi
-    info "Weather language: $WEATHER_LANGUAGE"
+    info "Weather language: $WTTR_LANGUAGE"
 
     if ! PREVENT_SCREEN_SAVER=$(get_prevent_screen_saver); then
         warning "Failed to get prevent screen saver."
@@ -1275,27 +1412,30 @@ init() {
     fi
     info "Prevent screen saver: $PREVENT_SCREEN_SAVER"
 
-    if ! IS_TIME_AUTO_UPDATE_ENABLED=$(get_is_time_auto_update_enabled); then
-        warning "Failed to get is time auto update enabled."
-        IS_TIME_AUTO_UPDATE_ENABLED=""
-    fi
-    info "Is time auto update enabled: $IS_TIME_AUTO_UPDATE_ENABLED"
-
     if ! WIRELESS_ENABLE=$(get_wireless_enable); then
         warning "Failed to get wireless enable."
         WIRELESS_ENABLE=""
     fi
     info "Wireless enable: $WIRELESS_ENABLE"
 
-    if ! screen_size=$(get_screen_size); then
-        error "Failed to get screen size."
-        screen_size=""
+    if ! IS_TIME_AUTO_UPDATE_ENABLED=$(get_is_time_auto_update_enabled); then
+        warning "Failed to get is time auto update enabled."
+        IS_TIME_AUTO_UPDATE_ENABLED=""
+    fi
+    info "Is time auto update enabled: $IS_TIME_AUTO_UPDATE_ENABLED"
+
+    if ! ROTATION=$(get_rotation); then
+        warning "Failed to get rotation."
+        ROTATION=""
+    fi
+    info "Rotation: $ROTATION"
+
+    if ! FRAMEBUFFER_SIZE=$(get_framebuffer_size); then
+        error "Failed to get framebuffer size."
+        FRAMEBUFFER_SIZE=""
         return 1
     fi
-
-    SCREEN_WIDTH="${screen_size%%","*}"
-    SCREEN_HEIGHT="${screen_size#*","}"
-    info "Screen size: $SCREEN_HEIGHT * $SCREEN_WIDTH"
+    info "Framebuffer size: $FRAMEBUFFER_SIZE"
 
     # 3. Initialize internal stat
     RENDER_HASH=""
@@ -1310,12 +1450,40 @@ init() {
 }
 
 setup() {
+    local rotation
+
     if ! set_prevent_screen_saver "1"; then
         warning "Failed to set prevent screen saver: 1"
     fi
 
     if ! set_disable_time_auto_update; then
         warning "Failed to set disable time auto update."
+    fi
+
+    case "$ORIENTATION" in
+        up)
+            rotation=0
+            ;;
+        right)
+            rotation=1
+            ;;
+        down)
+            rotation=2
+            ;;
+        left)
+            rotation=3
+            ;;
+        *)
+            error "Unsupported orientation: $ORIENTATION."
+            return 1
+            ;;
+    esac
+
+    rotation=$(((rotation + ROTATION_OFFSET) % 4))
+
+    if ! set_rotation "$rotation"; then
+        error "Failed to set rotation: $rotation."
+        return 1
     fi
 
     return 0
@@ -1344,20 +1512,26 @@ on_exit() {
 
     if [ -n "$IS_TIME_AUTO_UPDATE_ENABLED" ]; then
         case "$IS_TIME_AUTO_UPDATE_ENABLED" in
-            "true")
+            true)
                 if ! set_enable_time_auto_update; then
-                    warning "Faild to set enabled time auto update."
+                    warning "Failed to set enabled time auto update."
                 fi
                 ;;
-            "false")
+            false)
                 if ! set_disable_time_auto_update; then
-                    warning "Faild to set enabled time auto update."
+                    warning "Failed to set enabled time auto update."
                 fi
                 ;;
             *)
-                warning "Unknown is time auto update enabled value: $IS_TIME_AUTO_UPDATE_ENABLED"
+                warning "Unsupported is time auto update enabled: $IS_TIME_AUTO_UPDATE_ENABLED."
                 ;;
         esac
+    fi
+
+    if [ -n "$ROTATION" ]; then
+        if ! set_rotation "$ROTATION"; then
+            warning "Failed to set rotation: $ROTATION."
+        fi
     fi
 }
 
