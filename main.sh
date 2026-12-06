@@ -45,6 +45,16 @@ critical() {
     log "CRITICAL" "$@"
 }
 
+abs() {
+    if [ "$1" -lt 0 ]; then
+        printf '%s\n' "$((-1 * $1))"
+    else
+        printf '%s\n' "$1"
+    fi
+
+    return 0
+}
+
 validate_int() {
     local value
 
@@ -58,10 +68,10 @@ validate_int() {
 
     case "$value" in
         ""|*[!0-9]*)
-            return 1
+            return 2
             ;;
         0[0-9]*)
-            return 1
+            return 2
             ;;
     esac
 
@@ -71,17 +81,25 @@ validate_int() {
 validate_lte() {
     local value
     local limit
+    local validator_status
 
     value="$1"
     limit="$2"
 
-    if ! validate_int "$value"; then
-        error "Failed to validate integer: $value"
+    validate_int "$value"
+    validator_status=$?
+
+    if [ "$validator_status" -ne 0 ]; then
+        if [ "$validator_status" -eq 2 ]; then
+            error "Invalid integer: $value"
+            return 2
+        fi
+        error "Failed to validate integer: $value."
         return 1
     fi
 
     if [ "$value" -gt "$limit" ]; then
-        return 1
+        return 2
     fi
 
     return 0
@@ -90,17 +108,25 @@ validate_lte() {
 validate_gte() {
     local value
     local limit
+    local validator_status
 
     value="$1"
     limit="$2"
 
-    if ! validate_int "$value"; then
-        error "Failed to validate integer: $value"
+    validate_int "$value"
+    validator_status=$?
+
+    if [ "$validator_status" -ne 0 ]; then
+        if [ "$validator_status" -eq 2 ]; then
+            error "Invalid integer: $value"
+            return 2
+        fi
+        error "Failed to validate integer: $value."
         return 1
     fi
 
     if [ "$value" -lt "$limit" ]; then
-        return 1
+        return 2
     fi
 
     return 0
@@ -119,7 +145,7 @@ validate_enum() {
         fi
     done
 
-    return 1
+    return 2
 }
 
 validate_boolean() {
@@ -132,7 +158,7 @@ validate_nonempty() {
     value="$1"
 
     if [ -z "$value" ]; then
-        return 1
+        return 2
     fi
 
     return 0
@@ -143,7 +169,11 @@ validate_file() {
 
     value="$1"
 
-    [ -f "$value" ]
+    if [ ! -f "$value" ]; then
+        return 2
+    fi
+
+    return 0
 }
 
 validate_exec() {
@@ -151,7 +181,11 @@ validate_exec() {
 
     value="$1"
 
-    [ -f "$value" ] && [ -x "$value" ]
+    if [ ! -f "$value" ] || [ ! -x "$value" ]; then
+        return 2
+    fi
+
+    return 0
 }
 
 get_framebuffer_size() {
@@ -629,7 +663,7 @@ update() {
     local render_status
     local is_charging
     local battery_level
-    local battery_image
+    local battery_icon
     local hour_format
     local time
     local hour
@@ -641,36 +675,31 @@ update() {
     local info
     local vp_width
     local vp_height
-    local status_size
-    local primary_size
-    local secondary_size
-    local battery_image_size_max
-    local battery_image_size
-    local battery_image_x
-    local battery_image_y
-    local battery_font_size_max
+    local header_size
+    local body_size
+    local footer_size
+    local battery_icon_size
+    local battery_icon_x
+    local battery_icon_y
     local battery_font_size
-    local battery_text_bottom
-    local battery_text_left
-    local hour_font_size_max
+    local battery_bottom
+    local battery_left
     local hour_font_size
-    local hour_display_area_size_max
     local hour_display_area_size
-    local hour_text_top
-    local hour_text_bottom
-    local hour_text_left
-    local hour_text_right
-    local minute_font_size_max
+    local hour_top
+    local hour_bottom
+    local hour_left
+    local hour_right
     local minute_font_size
-    local minute_display_area_size_max
     local minute_display_area_size
-    local minute_text_top
-    local minute_text_bottom
-    local minute_text_left
-    local minute_text_right
-    local info_font_size_max
+    local minute_top
+    local minute_bottom
+    local minute_left
+    local minute_right
     local info_font_size
-    local info_text_top
+    local info_display_area_size
+    local info_top
+    local info_bottom
 
     # 1. Prepare data
 
@@ -726,20 +755,20 @@ update() {
 
     # 2. Process data
     if [ "$SHOW_BATTERY" -eq 1 ]; then
-        battery_image="$BATTERY_IMAGE_UNKNOWN"
+        battery_icon="$BATTERY_ICON_UNKNOWN"
 
         if [ "$is_charging" = "1" ]; then
-            battery_image="$BATTERY_IMAGE_CHARGING"
+            battery_icon="$BATTERY_ICON_CHARGING"
         elif [ "$is_charging" = "0" ]; then
             if [ -n "$battery_level" ]; then
                 if [ "$battery_level" -le 10 ]; then
-                    battery_image="$BATTERY_IMAGE_WARNING"
+                    battery_icon="$BATTERY_ICON_WARNING"
                 elif [ "$battery_level" -le 33 ]; then
-                    battery_image="$BATTERY_IMAGE_LOW"
+                    battery_icon="$BATTERY_ICON_LOW"
                 elif [ "$battery_level" -le 66 ]; then
-                    battery_image="$BATTERY_IMAGE_MEDIUM"
+                    battery_icon="$BATTERY_ICON_MEDIUM"
                 else
-                    battery_image="$BATTERY_IMAGE_FULL"
+                    battery_icon="$BATTERY_ICON_FULL"
                 fi
             fi
         fi
@@ -767,88 +796,57 @@ update() {
             ;;
     esac
 
-    debug "vp_width=$vp_width, vp_height=$vp_height"
+    # debug "vp_width=$vp_width, vp_height=$vp_height"
 
-    status_size=$((vp_height * STATUS_SIZE_FACTOR / (STATUS_SIZE_FACTOR + PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
-    primary_size=$((vp_height * PRIMARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
-    secondary_size=$((vp_height * SECONDARY_SIZE_FACTOR / (STATUS_SIZE_FACTOR + PRIMARY_SIZE_FACTOR + SECONDARY_SIZE_FACTOR)))
+    header_size=$((vp_height * HEADER_SIZE_FACTOR / (HEADER_SIZE_FACTOR + BODY_SIZE_FACTOR + FOOTER_SIZE_FACTOR)))
+    body_size=$((vp_height * BODY_SIZE_FACTOR / (HEADER_SIZE_FACTOR + BODY_SIZE_FACTOR + FOOTER_SIZE_FACTOR)))
+    footer_size=$((vp_height * FOOTER_SIZE_FACTOR / (HEADER_SIZE_FACTOR + BODY_SIZE_FACTOR + FOOTER_SIZE_FACTOR)))
 
-    debug "status_size=$status_size, primary_size=$primary_size, secondary_size=$secondary_size"
+    # debug "header_size=$header_size, body_size=$body_size, footer_size=$footer_size"
 
     if [ "$SHOW_BATTERY" -eq 1 ]; then
-        battery_image_size_max="$status_size"
-        battery_image_size=$((battery_image_size_max * BATTERY_IMAGE_SIZE_SCALE / 100))
+        battery_icon_size=$((header_size * BATTERY_ICON_SIZE_RATIO / 100))
+        battery_icon_x=$(((header_size - battery_icon_size) / 2))
+        battery_icon_y=$(((header_size - battery_icon_size) / 2))
 
-        debug "battery_image_size_max=$battery_image_size_max, battery_image_size=$battery_image_size"
+        # debug "battery_icon_size=$battery_icon_size, battery_icon_x=$battery_icon_x, battery_icon_y=$battery_icon_y"
 
-        battery_image_x=$(((status_size - battery_image_size) / 2))
-        battery_image_y=$(((status_size - battery_image_size) / 2))
+        battery_font_size=$((header_size * BATTERY_FONT_SIZE_RATIO / 100))
+        battery_bottom=$((vp_height - header_size))
+        battery_left="$header_size"
 
-        debug "battery_image_x=$battery_image_x, battery_image_y=$battery_image_y"
-
-        battery_text_bottom=$((vp_height - status_size))
-        battery_text_left="$status_size"
-
-        debug "battery_text_bottom=$battery_text_bottom, battery_text_left=$battery_text_left"
-
-        battery_font_size_max="$status_size"
-        battery_font_size=$((battery_font_size_max * BATTERY_FONT_SIZE_SCALE / 100))
-
-        debug "battery_font_size_max=$battery_font_size_max, battery_font_size=$battery_font_size"
+        # debug "battery_font_size=$battery_font_size, battery_bottom=$battery_bottom, battery_left=$battery_left"
     fi
 
-    hour_font_size_max="$((primary_size / 2))"
-    hour_font_size=$((hour_font_size_max * HOUR_FONT_SIZE_SCALE / 100))
-
-    debug "hour_font_size_max=$hour_font_size_max, hour_font_size=$hour_font_size"
-
-    minute_font_size_max="$((primary_size / 2))"
-    minute_font_size=$((minute_font_size_max * MINUTE_FONT_SIZE_SCALE / 100))
-
-    debug "minute_font_size_max=$minute_font_size_max, minute_font_size=$minute_font_size"
+    hour_font_size=$((body_size * HOUR_FONT_SIZE_RATIO / 100))
+    minute_font_size=$((body_size * MINUTE_FONT_SIZE_RATIO / 100))
 
     case "$ORIENTATION" in
         up|down)
-            hour_display_area_size_max="$primary_size"
-            hour_display_area_size=$((hour_display_area_size_max * HOUR_DISPLAY_AREA_SIZE_SCALE / 100))
+            hour_display_area_size=$((body_size * $(abs "$HOUR_DISPLAY_AREA_SIZE_RATIO") / 100))
+            hour_top=$((header_size + (HOUR_DISPLAY_AREA_SIZE_RATIO >= 0 ? 0 : body_size - hour_display_area_size)))
+            hour_bottom=$((vp_height - (header_size + (HOUR_DISPLAY_AREA_SIZE_RATIO >= 0 ? hour_display_area_size : body_size))))
+            hour_left=0
+            hour_right=0
 
-            debug "hour_display_area_size_max=$hour_display_area_size_max, hour_display_area_size=$hour_display_area_size"
-
-            minute_display_area_size_max="$primary_size"
-            minute_display_area_size=$((minute_display_area_size_max * MINUTE_DISPLAY_AREA_SIZE_SCALE / 100))
-
-            debug "minute_display_area_size_max=$minute_display_area_size_max, minute_display_area_size=$minute_display_area_size"
-
-            hour_text_top="$status_size"
-            hour_text_bottom=$((vp_height - (status_size + hour_display_area_size)))
-            hour_text_left=0
-            hour_text_right=0
-
-            minute_text_top=$((vp_height - (secondary_size + minute_display_area_size)))
-            minute_text_bottom="$secondary_size"
-            minute_text_left=0
-            minute_text_right=0
+            minute_display_area_size=$((body_size * $(abs "$MINUTE_DISPLAY_AREA_SIZE_RATIO") / 100))
+            minute_top=$((header_size + (MINUTE_DISPLAY_AREA_SIZE_RATIO >= 0 ? 0 : body_size - minute_display_area_size)))
+            minute_bottom=$((vp_height - (header_size + (MINUTE_DISPLAY_AREA_SIZE_RATIO >= 0 ? minute_display_area_size : body_size))))
+            minute_left=0
+            minute_right=0
             ;;
         left|right)
-            hour_display_area_size_max="$vp_width"
-            hour_display_area_size=$((hour_display_area_size_max * HOUR_DISPLAY_AREA_SIZE_SCALE / 100))
+            hour_display_area_size=$((vp_width * $(abs "$HOUR_DISPLAY_AREA_SIZE_RATIO") / 100))
+            hour_top="$header_size"
+            hour_bottom="$footer_size"
+            hour_left=$((HOUR_DISPLAY_AREA_SIZE_RATIO >= 0 ? 0 : vp_width - hour_display_area_size))
+            hour_right=$((vp_width - (HOUR_DISPLAY_AREA_SIZE_RATIO >= 0 ? hour_display_area_size : vp_width)))
 
-            debug "hour_display_area_size_max=$hour_display_area_size_max, hour_display_area_size=$hour_display_area_size"
-
-            minute_display_area_size_max="$vp_width"
-            minute_display_area_size=$((minute_display_area_size_max * MINUTE_DISPLAY_AREA_SIZE_SCALE / 100))
-
-            debug "minute_display_area_size_max=$minute_display_area_size_max, minute_display_area_size=$minute_display_area_size"
-
-            hour_text_top="$status_size"
-            hour_text_bottom="$secondary_size"
-            hour_text_left=0
-            hour_text_right=$((vp_width - hour_display_area_size))
-
-            minute_text_top="$status_size"
-            minute_text_bottom="$secondary_size"
-            minute_text_left=$((vp_width - minute_display_area_size))
-            minute_text_right=0
+            minute_display_area_size=$((vp_width * $(abs "$MINUTE_DISPLAY_AREA_SIZE_RATIO") / 100))
+            minute_top="$header_size"
+            minute_bottom="$footer_size"
+            minute_left=$((MINUTE_DISPLAY_AREA_SIZE_RATIO >= 0 ? 0 : vp_width - minute_display_area_size))
+            minute_right=$((vp_width - (MINUTE_DISPLAY_AREA_SIZE_RATIO >= 0 ? minute_display_area_size : vp_width)))
             ;;
         *)
             warning "Unsupported orientation: $ORIENTATION."
@@ -856,16 +854,16 @@ update() {
             ;;
     esac
 
-    debug "hour_text_top=$hour_text_top, hour_text_bottom=$hour_text_bottom, hour_text_left=$hour_text_left, hour_text_right=$hour_text_right"
-    debug "minute_text_top=$minute_text_top, minute_text_bottom=$minute_text_bottom, minute_text_left=$minute_text_left, minute_text_right=$minute_text_right"
+    # debug "hour_font_size=$hour_font_size, hour_display_area_size=$hour_display_area_size, hour_top=$hour_top, hour_bottom=$hour_bottom, hour_left=$hour_left, hour_right=$hour_right"
 
-    info_font_size_max="$secondary_size"
-    info_font_size=$((info_font_size_max * INFO_FONT_SIZE_SCALE / 100))
+    # debug "minute_font_size=$minute_font_size, minute_display_area_size=$minute_display_area_size, minute_top=$minute_top, minute_bottom=$minute_bottom, minute_left=$minute_left, minute_right=$minute_right"
 
-    debug "info_font_size_max=$info_font_size_max, info_font_size=$info_font_size"
+    info_font_size=$((footer_size * INFO_FONT_SIZE_RATIO / 100))
+    info_display_area_size=$((footer_size * $(abs "$INFO_DISPLAY_AREA_SIZE_RATIO") / 100))
+    info_top=$((header_size + body_size + (INFO_DISPLAY_AREA_SIZE_RATIO >= 0 ? 0 : footer_size - info_display_area_size)))
+    info_bottom=$((vp_height - (header_size + body_size + (INFO_DISPLAY_AREA_SIZE_RATIO >= 0 ? info_display_area_size : footer_size))))
 
-    info_text_top=$((vp_height - secondary_size))
-    debug "info_text_top=$info_text_top"
+    # debug "info_font_size=$info_font_size, info_display_area_size=$info_display_area_size, info_top=$info_top, info_bottom=$info_bottom"
 
     # 4. Render
     render_status=0
@@ -877,36 +875,35 @@ update() {
 
     if [ "$SHOW_BATTERY" -eq 1 ]; then
         if ! render \
-            -g "file=$battery_image,x=$battery_image_x,y=$battery_image_y,w=$battery_image_size,h=$battery_image_size" ; then
+            -g "file=$battery_icon,x=$battery_icon_x,y=$battery_icon_y,w=$battery_icon_size,h=$battery_icon_size" ; then
             warning "Failed to render battery icon."
             render_status=1
         fi
 
         if ! render \
-            -t "regular=$STATUS_FONT,px=$battery_font_size,bottom=$battery_text_bottom,left=$battery_text_left" \
+            -t "regular=$HEADER_FONT,px=$battery_font_size,bottom=$battery_bottom,left=$battery_left" \
             -M "${battery_level:+"$battery_level%"}"; then
             warning "Failed to render battery level."
             render_status=1
         fi
     fi
 
-
     if ! render \
-        -t "regular=$PRIMARY_FONT,px=$hour_font_size,top=$hour_text_top,bottom=$hour_text_bottom,left=$hour_text_left,right=$hour_text_right" \
+        -t "regular=$BODY_FONT,px=$hour_font_size,top=$hour_top,bottom=$hour_bottom,left=$hour_left,right=$hour_right" \
         -mM "$hour"; then
         warning "Failed to render hour."
         render_status=1
     fi
 
     if ! render \
-        -t "regular=$PRIMARY_FONT,px=$minute_font_size,top=$minute_text_top,bottom=$minute_text_bottom,left=$minute_text_left,right=$minute_text_right" \
+        -t "regular=$BODY_FONT,px=$minute_font_size,top=$minute_top,bottom=$minute_bottom,left=$minute_left,right=$minute_right" \
         -mM "$minute"; then
         warning "Failed to render minute."
         render_status=1
     fi
 
     if ! render \
-        -t "regular=$SECONDARY_FONT,px=$info_font_size,top=$info_text_top" \
+        -t "regular=$FOOTER_FONT,px=$info_font_size,top=$info_top" \
         -mM "$info"; then
         warning "Failed to render info."
         render_status=1
@@ -930,8 +927,9 @@ suspend() {
     local suspend_duration
     local expected_rtc_wake_at
     local rtc_wake_at
-    local expected_wakeup_checker_status
-    local expected_wakeup_checker_state
+    local before_snapshot
+    local after_snapshot
+    local wakeup_expected
 
     current=$(date +%s)
     suspend_duration=$((SUSPEND_SECONDS - current % SUSPEND_SECONDS))
@@ -952,15 +950,13 @@ suspend() {
         return 1
     fi
 
-    if [ -n "$EXPECTED_WAKEUP_CHECKER" ]; then
-        expected_wakeup_checker_state=$("$EXPECTED_WAKEUP_CHECKER")
-        expected_wakeup_checker_status=$?
-
-        if [ "$expected_wakeup_checker_status" -ne 0 ]; then
-            error "Failed to call expected wakeup checker."
+    if [ -n "$WAKEUP_CHECKER" ]; then
+        if ! before_snapshot=$("$WAKEUP_CHECKER" "capture"); then
+            error "Failed to capture snapshot."
             return 1
         fi
-        debug "Expected wakeup checker state: $expected_wakeup_checker_state."
+
+        debug "Before snapshot: $before_snapshot."
     else
         if ! expected_rtc_wake_at=$(get_rtc_wakealarm); then
             error "Failed to get rtc wakealarm."
@@ -974,19 +970,16 @@ suspend() {
         return 1
     fi
 
-    if [ -n "$EXPECTED_WAKEUP_CHECKER" ]; then
-        expected_wakeup_checker_state=$("$EXPECTED_WAKEUP_CHECKER" "$expected_wakeup_checker_state")
-        expected_wakeup_checker_status=$?
+    if [ -n "$WAKEUP_CHECKER" ]; then
+        if ! after_snapshot=$("$WAKEUP_CHECKER" "capture"); then
+            error "Failed to capture snapshot."
+            return 1
+        fi
 
-        if [ "$expected_wakeup_checker_status" -eq 0 ] || [ "$expected_wakeup_checker_status" -eq 2 ]; then
-            debug "Expected wakeup checker state: $expected_wakeup_checker_state."
+        debug "After snapshot: $after_snapshot."
 
-            if [ "$expected_wakeup_checker_status" -eq 2 ]; then
-                warning "Unexpecetd wakeup detected."
-                return 2
-            fi
-        else
-            error "Failed to call expected wakeup checker."
+        if ! wakeup_expected=$("$WAKEUP_CHECKER" "evaluate" "$before_snapshot" "$after_snapshot"); then
+            error "Failed to evaluate wakeup."
             return 1
         fi
     else
@@ -997,18 +990,22 @@ suspend() {
 
         debug "RTC wake at: $rtc_wake_at"
 
-        if [ "$rtc_wake_at" -lt "$expected_rtc_wake_at" ]; then
-            warning "Early wake detected."
-            return 2
+        if [ "$rtc_wake_at" -ge "$expected_rtc_wake_at" ]; then
+            wakeup_expected="1"
+        else
+            wakeup_expected="0"
         fi
     fi
+
+    debug "Wakeup expected: $wakeup_expected."
+    printf '%s\n' "$wakeup_expected"
 
     return 0
 }
 
 run() {
     local cycle
-    local suspend_status
+    local wakeup_expected
 
     cycle=0
 
@@ -1038,16 +1035,14 @@ run() {
             SKIP_SUSPEND=0
         elif [ "$MAX_CYCLES" -le 0 ] || [ "$cycle" -lt "$MAX_CYCLES" ]; then
             debug "Suspending."
-            suspend
-            suspend_status=$?
-            if [ "$suspend_status" -ne 0 ]; then
-                if [ "$suspend_status" -eq 2 ]; then
-                    warning "Suspend was unexpectedly interrupted."
-                    break
-                else
-                    error "Failed to suspend."
-                    return 1
-                fi
+            if ! wakeup_expected=$(suspend); then
+                error "Failed to suspend."
+                return 1
+            fi
+
+            if [ "$wakeup_expected" -ne 1 ]; then
+                warning "Suspend was unexpectedly interrupted."
+                break
             fi
         fi
     done
@@ -1081,6 +1076,32 @@ parse_arg() {
     done
 
     printf '%s\n' "$value"
+    return 0
+}
+
+handle_validation() {
+    local arg
+    local value
+    local validator
+    local validator_status
+
+    arg="$1"
+    value="$2"
+    validator="$3"
+    shift 3
+
+    "$validator" "$value" "$@"
+    validator_status=$?
+
+    if [ "$validator_status" -ne 0 ]; then
+        if [ "$validator_status" -eq 2 ]; then
+            error "Validation failed for '$arg': $value."
+        else
+            error "Failed to validate '$arg': $value."
+        fi
+        return 1
+    fi
+
     return 0
 }
 
@@ -1168,10 +1189,7 @@ parse_args() {
                 return 1
             fi
 
-            if ! "$validator" "$value" $validator_args; then
-                error "Failed to validate argument: $arg."
-                return 1
-            fi
+            handle_validation "$arg" "$value" "$validator" $validator_args || return 1
         done
 
         info "Arg: $arg=$value"
@@ -1190,13 +1208,13 @@ EOF
 init() {
     local arg_configs
     local parsed
-    local expected_wakeup_checker
-    local battery_image_unknown
-    local battery_image_charging
-    local battery_image_full
-    local battery_image_medium
-    local battery_image_low
-    local battery_image_warning
+    local wakeup_checker
+    local battery_icon_unknown
+    local battery_icon_charging
+    local battery_icon_full
+    local battery_icon_medium
+    local battery_icon_low
+    local battery_icon_warning
     local time_update_interval
     local ntp_server
     local weather_update_interval
@@ -1211,7 +1229,7 @@ init() {
 --language,en,validate_nonempty
 --max-cycles,-1,validate_int
 --suspend-seconds,60,validate_gte=10
---expected-wakeup-checker
+--wakeup-checker
 --flash-interval,30,validate_gte=1
 --display-mode,system,validate_enum=light dark system
 --framebuffer,fb0,validate_nonempty
@@ -1219,26 +1237,27 @@ init() {
 --orientation,up,validate_enum=up down left right
 --timezone,UTC-0,validate_nonempty
 --use-24-hour,1,validate_boolean
---status-font,$KINDLE_CLOCK_HOME/fonts/Inter_24pt-Regular.ttf,validate_file
---primary-font,$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf,validate_file
---secondary-font,$KINDLE_CLOCK_HOME/fonts/NotoSans-Regular.ttf,validate_file
---status-size-factor,1,validate_gte=1
---primary-size-factor,18,validate_gte=1
---secondary-size-factor,1,validate_gte=1
---battery-image-size-scale,75,validate_gte=0,validate_lte=100
---battery-font-size-scale,60,validate_gte=0,validate_lte=100
---hour-font-size-scale,90,validate_gte=0,validate_lte=100
---hour-display-area-size-scale,50,validate_gte=0,validate_lte=100
---minute-font-size-scale,90,validate_gte=0,validate_lte=100
---minute-display-area-size-scale,50,validate_gte=0,validate_lte=100
---info-font-size-scale,90,validate_gte=0,validate_lte=100
+--header-font,$KINDLE_CLOCK_HOME/fonts/Inter_24pt-Regular.ttf,validate_file
+--body-font,$KINDLE_CLOCK_HOME/fonts/digital-7 (mono).ttf,validate_file
+--footer-font,$KINDLE_CLOCK_HOME/fonts/NotoSans-Regular.ttf,validate_file
+--header-size-factor,1,validate_gte=1
+--body-size-factor,18,validate_gte=1
+--footer-size-factor,1,validate_gte=1
+--battery-icon-size-ratio,75,validate_gte=0,validate_lte=100
+--battery-font-size-ratio,60,validate_gte=0,validate_lte=100
+--hour-display-area-size-ratio,66,validate_gte=-100,validate_lte=100
+--hour-font-size-ratio,45,validate_gte=0,validate_lte=100
+--minute-display-area-size-ratio,-66,validate_gte=-100,validate_lte=100
+--minute-font-size-ratio,45,validate_gte=0,validate_lte=100
+--info-display-area-size-ratio,100,validate_gte=-100,validate_lte=100
+--info-font-size-ratio,90,validate_gte=0,validate_lte=100
 --show-battery,1,validate_boolean
---battery-image-unknown,$KINDLE_CLOCK_HOME/images/battery-unknown.png
---battery-image-charging,$KINDLE_CLOCK_HOME/images/battery-charging.png
---battery-image-full,$KINDLE_CLOCK_HOME/images/battery-full.png
---battery-image-medium,$KINDLE_CLOCK_HOME/images/battery-medium.png
---battery-image-low,$KINDLE_CLOCK_HOME/images/battery-low.png
---battery-image-warning,$KINDLE_CLOCK_HOME/images/battery-warning.png
+--battery-icon-unknown,$KINDLE_CLOCK_HOME/images/battery-unknown.png
+--battery-icon-charging,$KINDLE_CLOCK_HOME/images/battery-charging.png
+--battery-icon-full,$KINDLE_CLOCK_HOME/images/battery-full.png
+--battery-icon-medium,$KINDLE_CLOCK_HOME/images/battery-medium.png
+--battery-icon-low,$KINDLE_CLOCK_HOME/images/battery-low.png
+--battery-icon-warning,$KINDLE_CLOCK_HOME/images/battery-warning.png
 --keep-wireless-enabled,1,validate_boolean
 --wireless-connect-timeout,30,validate_gte=1
 --wireless-reconnect-count,2,validate_gte=0
@@ -1262,13 +1281,10 @@ init() {
     MAX_CYCLES=$(get_value "$parsed" "--max-cycles") || { MAX_CYCLES=""; return 1; }
     SUSPEND_SECONDS=$(get_value "$parsed" "--suspend-seconds") || { SUSPEND_SECONDS=""; return 1; }
 
-    expected_wakeup_checker=$(get_value "$parsed" "--expected-wakeup-checker") || return 1
-    if [ -n "$expected_wakeup_checker" ]; then
-        if ! validate_exec "$expected_wakeup_checker"; then
-            error "Failed to validate argument: --expected-wakeup-checker."
-            return 1
-        fi
-        EXPECTED_WAKEUP_CHECKER="$expected_wakeup_checker"
+    wakeup_checker=$(get_value "$parsed" "--wakeup-checker") || return 1
+    if [ -n "$wakeup_checker" ]; then
+        handle_validation "--wakeup-checker" "$wakeup_checker" "validate_exec" || return 1
+        WAKEUP_CHECKER="$wakeup_checker"
     fi
 
     FLASH_INTERVAL=$(get_value "$parsed" "--flash-interval") || { FLASH_INTERVAL=""; return 1; }
@@ -1278,64 +1294,47 @@ init() {
     ORIENTATION=$(get_value "$parsed" "--orientation") || { ORIENTATION=""; return 1; }
     TIMEZONE=$(get_value "$parsed" "--timezone") || { TIMEZONE=""; return 1; }
     USE_24_HOUR=$(get_value "$parsed" "--use-24-hour") || { USE_24_HOUR=""; return 1; }
-    STATUS_FONT=$(get_value "$parsed" "--status-font") || { STATUS_FONT=""; return 1; }
-    PRIMARY_FONT=$(get_value "$parsed" "--primary-font") || { PRIMARY_FONT=""; return 1; }
-    SECONDARY_FONT=$(get_value "$parsed" "--secondary-font") || { SECONDARY_FONT=""; return 1; }
-    STATUS_SIZE_FACTOR=$(get_value "$parsed" "--status-size-factor") || { STATUS_SIZE_FACTOR=""; return 1; }
-    PRIMARY_SIZE_FACTOR=$(get_value "$parsed" "--primary-size-factor") || { PRIMARY_SIZE_FACTOR=""; return 1; }
-    SECONDARY_SIZE_FACTOR=$(get_value "$parsed" "--secondary-size-factor") || { SECONDARY_SIZE_FACTOR=""; return 1; }
-    BATTERY_IMAGE_SIZE_SCALE=$(get_value "$parsed" "--battery-image-size-scale") || { BATTERY_IMAGE_SIZE_SCALE=""; return 1; }
-    BATTERY_FONT_SIZE_SCALE=$(get_value "$parsed" "--battery-font-size-scale") || { BATTERY_FONT_SIZE_SCALE=""; return 1; }
-    HOUR_FONT_SIZE_SCALE=$(get_value "$parsed" "--hour-font-size-scale") || { HOUR_FONT_SIZE_SCALE=""; return 1; }
-    HOUR_DISPLAY_AREA_SIZE_SCALE=$(get_value "$parsed" "--hour-display-area-size-scale") || { HOUR_DISPLAY_AREA_SIZE_SCALE=""; return 1; }
-    MINUTE_FONT_SIZE_SCALE=$(get_value "$parsed" "--minute-font-size-scale") || { MINUTE_FONT_SIZE_SCALE=""; return 1; }
-    MINUTE_DISPLAY_AREA_SIZE_SCALE=$(get_value "$parsed" "--minute-display-area-size-scale") || { MINUTE_DISPLAY_AREA_SIZE_SCALE=""; return 1; }
-    INFO_FONT_SIZE_SCALE=$(get_value "$parsed" "--info-font-size-scale") || { INFO_FONT_SIZE_SCALE=""; return 1; }
+    HEADER_FONT=$(get_value "$parsed" "--header-font") || { HEADER_FONT=""; return 1; }
+    BODY_FONT=$(get_value "$parsed" "--body-font") || { BODY_FONT=""; return 1; }
+    FOOTER_FONT=$(get_value "$parsed" "--footer-font") || { FOOTER_FONT=""; return 1; }
+    HEADER_SIZE_FACTOR=$(get_value "$parsed" "--header-size-factor") || { HEADER_SIZE_FACTOR=""; return 1; }
+    BODY_SIZE_FACTOR=$(get_value "$parsed" "--body-size-factor") || { BODY_SIZE_FACTOR=""; return 1; }
+    FOOTER_SIZE_FACTOR=$(get_value "$parsed" "--footer-size-factor") || { FOOTER_SIZE_FACTOR=""; return 1; }
+    BATTERY_ICON_SIZE_RATIO=$(get_value "$parsed" "--battery-icon-size-ratio") || { BATTERY_ICON_SIZE_RATIO=""; return 1; }
+    BATTERY_FONT_SIZE_RATIO=$(get_value "$parsed" "--battery-font-size-ratio") || { BATTERY_FONT_SIZE_RATIO=""; return 1; }
+    HOUR_DISPLAY_AREA_SIZE_RATIO=$(get_value "$parsed" "--hour-display-area-size-ratio") || { HOUR_DISPLAY_AREA_SIZE_RATIO=""; return 1; }
+    HOUR_FONT_SIZE_RATIO=$(get_value "$parsed" "--hour-font-size-ratio") || { HOUR_FONT_SIZE_RATIO=""; return 1; }
+    MINUTE_DISPLAY_AREA_SIZE_RATIO=$(get_value "$parsed" "--minute-display-area-size-ratio") || { MINUTE_DISPLAY_AREA_SIZE_RATIO=""; return 1; }
+    MINUTE_FONT_SIZE_RATIO=$(get_value "$parsed" "--minute-font-size-ratio") || { MINUTE_FONT_SIZE_RATIO=""; return 1; }
+    INFO_DISPLAY_AREA_SIZE_RATIO=$(get_value "$parsed" "--info-display-area-size-ratio") || { INFO_DISPLAY_AREA_SIZE_RATIO=""; return 1; }
+    INFO_FONT_SIZE_RATIO=$(get_value "$parsed" "--info-font-size-ratio") || { INFO_FONT_SIZE_RATIO=""; return 1; }
 
     SHOW_BATTERY=$(get_value "$parsed" "--show-battery") || { SHOW_BATTERY=""; return 1; }
-    battery_image_unknown=$(get_value "$parsed" "--battery-image-unknown") || return 1
-    battery_image_charging=$(get_value "$parsed" "--battery-image-charging") || return 1
-    battery_image_full=$(get_value "$parsed" "--battery-image-full") || return 1
-    battery_image_medium=$(get_value "$parsed" "--battery-image-medium") || return 1
-    battery_image_low=$(get_value "$parsed" "--battery-image-low") || return 1
-    battery_image_warning=$(get_value "$parsed" "--battery-image-warning") || return 1
+    battery_icon_unknown=$(get_value "$parsed" "--battery-icon-unknown") || return 1
+    battery_icon_charging=$(get_value "$parsed" "--battery-icon-charging") || return 1
+    battery_icon_full=$(get_value "$parsed" "--battery-icon-full") || return 1
+    battery_icon_medium=$(get_value "$parsed" "--battery-icon-medium") || return 1
+    battery_icon_low=$(get_value "$parsed" "--battery-icon-low") || return 1
+    battery_icon_warning=$(get_value "$parsed" "--battery-icon-warning") || return 1
 
     if [ "$SHOW_BATTERY" -eq 1 ]; then
-        if ! validate_file "$battery_image_unknown"; then
-            error "Failed to validate argument: --battery-image-unknown."
-            return 1
-        fi
-        BATTERY_IMAGE_UNKNOWN="$battery_image_unknown"
+        handle_validation "--battery-icon-unknown" "$battery_icon_unknown" "validate_file" || return 1
+        BATTERY_ICON_UNKNOWN="$battery_icon_unknown"
 
-        if ! validate_file "$battery_image_charging"; then
-            error "Failed to validate argument: --battery-image-charging."
-            return 1
-        fi
-        BATTERY_IMAGE_CHARGING="$battery_image_charging"
+        handle_validation "--battery-icon-charging" "$battery_icon_charging" "validate_file" || return 1
+        BATTERY_ICON_CHARGING="$battery_icon_charging"
 
-        if ! validate_file "$battery_image_full"; then
-            error "Failed to validate argument: --battery-image-full."
-            return 1
-        fi
-        BATTERY_IMAGE_FULL="$battery_image_full"
+        handle_validation "--battery-icon-full" "$battery_icon_full" "validate_file" || return 1
+        BATTERY_ICON_FULL="$battery_icon_full"
 
-        if ! validate_file "$battery_image_medium"; then
-            error "Failed to validate argument: --battery-image-medium."
-            return 1
-        fi
-        BATTERY_IMAGE_MEDIUM="$battery_image_medium"
+        handle_validation "--battery-icon-medium" "$battery_icon_medium" "validate_file" || return 1
+        BATTERY_ICON_MEDIUM="$battery_icon_medium"
 
-        if ! validate_file "$battery_image_low"; then
-            error "Failed to validate argument: --battery-image-low."
-            return 1
-        fi
-        BATTERY_IMAGE_LOW="$battery_image_low"
+        handle_validation "--battery-icon-low" "$battery_icon_low" "validate_file" || return 1
+        BATTERY_ICON_LOW="$battery_icon_low"
 
-        if ! validate_file "$battery_image_warning"; then
-            error "Failed to validate argument: --battery-image-warning."
-            return 1
-        fi
-        BATTERY_IMAGE_WARNING="$battery_image_warning"
+        handle_validation "--battery-icon-warning" "$battery_icon_warning" "validate_file" || return 1
+        BATTERY_ICON_WARNING="$battery_icon_warning"
     fi
 
     KEEP_WIRELESS_ENABLED=$(get_value "$parsed" "--keep-wireless-enabled") || { KEEP_WIRELESS_ENABLED=""; return 1; }
@@ -1347,16 +1346,10 @@ init() {
     ntp_server=$(get_value "$parsed" "--ntp-server") || return 1
 
     if [ "$ENABLE_TIME_UPDATE" -eq 1 ]; then
-        if ! validate_gte "$time_update_interval" 1; then
-            error "Failed to validate argument: --time-update-interval."
-            return 1
-        fi
+        handle_validation "--time-update-interval" "$time_update_interval" "validate_gte" 1 || return 1
         TIME_UPDATE_INTERVAL="$time_update_interval"
 
-        if ! validate_nonempty "$ntp_server"; then
-            error "Failed to validate argument: --ntp-server."
-            return 1
-        fi
+        handle_validation "--ntp-server" "$ntp_server" "validate_nonempty" || return 1
         NTP_SERVER="$ntp_server"
     fi
 
@@ -1366,16 +1359,10 @@ init() {
     weather_location=$(get_value "$parsed" "--weather-location") || return 1
 
     if [ "$ENABLE_WEATHER" -eq 1 ]; then
-        if ! validate_gte "$weather_update_interval" 1; then
-            error "Failed to validate argument: --weather-update-interval."
-            return 1
-        fi
+        handle_validation "--weather-update-interval" "$weather_update_interval" "validate_gte" 1 || return 1
         WEATHER_UPDATE_INTERVAL="$weather_update_interval"
 
-        if ! validate_gte "$weather_update_timeout" 1; then
-            error "Failed to validate argument: --weather-update-timeout."
-            return 1
-        fi
+        handle_validation "--weather-update-timeout" "$weather_update_timeout" "validate_gte" 1 || return 1
         WEATHER_UPDATE_TIMEOUT="$weather_update_timeout"
 
         WEATHER_LOCATION="$weather_location"
