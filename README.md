@@ -7,8 +7,10 @@ Kindle Clock uses FBInk to render a digital clock directly on the Kindle display
 The project is currently developed and tested primarily on the Kindle 7 (WP63GW). Other Kindle models may also be compatible, depending on their hardware, firmware, and available system components.
 
 <p align="center">
-  <img src="demo.jpg" alt="Kindle Clock Demo" width="600">
+  <img src="screenshot.jpg" alt="Kindle Clock Screenshot" width="600">
 </p>
+
+Note: The test device has a screen aging issue that causes the lower half of the display to shift upward. The text misalignment shown in the screenshot is therefore not representative of how the clock appears on a normally functioning device.
 
 ## Features
 
@@ -155,7 +157,7 @@ It must:
 - Capture the current snapshot to be used as a checkpoint.
 - Print the captured snapshot to standard output.
 - Return `0` if the snapshot was obtained successfully.
-- Return `1` if the operation failed.
+- Return a non-zero if the operation failed.
 
 The output is saved by `main.sh` as the before snapshot.
 
@@ -174,21 +176,7 @@ It must:
 - Evaluate the two supplied snapshots.
 - Print `1` if the wakeup was expected, or `0` if it was unexpected.
 - Return `0` if the evaluation was completed successfully.
-- Return `1` if the evaluation failed.
-
-**Exit Status**
-
-For both commands, the exit status indicates whether the operation was performed successfully.
-
-| Exit status | Meaning |
-|---|---|
-| `0` | Operation completed successfully. |
-| `1` | Operation failed. |
-
-**Standard Output**
-
-- `capture` must print the captured snapshot to standard output.
-- `evaluate` must print `1` for an expected wakeup or `0` for an unexpected wakeup.
+- Return a non-zero if the evaluation failed.
 
 No specific format is required for the captured snapshot, as it is treated as an opaque value by `main.sh` and interpreted only by the checker.
 
@@ -199,16 +187,6 @@ The following example demonstrates a wakeup checker for the Kindle 7 (WP63GW).
 On this device, power button press and release events can be detected by monitoring the corresponding IRQ counters in `/proc/interrupts`.
 
 Before suspend, the checker captures both counters as a snapshot. After wakeup, it captures another snapshot and evaluates the two snapshots. If either counter has increased, the wakeup is considered unexpected.
-
-The checker outputs the captured snapshot during each `capture` operation. During `evaluate`, it prints the evaluation result to standard output:
-
-- `1` if neither counter has increased, indicating an expected wakeup.
-- `0` if either counter has increased, indicating an unexpected wakeup.
-
-For both commands, the checker returns:
-
-- `0` if the operation completed successfully.
-- `1` if the operation failed.
 
 ```sh
 #!/bin/sh
