@@ -190,6 +190,7 @@ validate_exec() {
 
 get_framebuffer_size() {
     local fbset_output
+    local awk_status
     local framebuffer_size
 
     if ! fbset_output=$(fbset -fb "/dev/$FRAMEBUFFER" -s); then
@@ -197,7 +198,7 @@ get_framebuffer_size() {
         return 1
     fi
 
-    if ! framebuffer_size=$(printf '%s\n' "$fbset_output" |
+    framebuffer_size=$(printf '%s\n' "$fbset_output" |
         awk '/geometry/ && NF >= 4 {
             printf "%s,%s\n", $2, $3
             found = 1
@@ -205,9 +206,17 @@ get_framebuffer_size() {
         }
         END {
             if (!found) {
-                exit 1
+                exit 2
             }
-        }'); then
+        }')
+
+    awk_status=$?
+
+    if [ "$awk_status" -ne 0 ]; then
+        if [ "$awk_status" -eq 2 ]; then
+            error "Framebuffer size not found."
+            return 2
+        fi
         error "Failed to execute awk."
         return 1
     fi
@@ -1373,12 +1382,6 @@ init() {
         RTC_DIR=""
         return 1
     fi 
-
-    if [ -z "$RTC_DIR" ]; then
-        error "RTC wakealarm not found."
-        return 1
-    fi
-
     info "RTC dir: $RTC_DIR"
 
     if ! TRANSLATIONS=$(get_translations); then
