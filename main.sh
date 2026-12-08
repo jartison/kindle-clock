@@ -193,7 +193,7 @@ get_framebuffer_size() {
     local framebuffer_size
 
     if ! fbset_output=$(fbset -fb "/dev/$FRAMEBUFFER" -s); then
-        error "Failed to call fbset."
+        error "Failed to execute fbset."
         return 1
     fi
 
@@ -208,20 +208,18 @@ get_framebuffer_size() {
                 exit 1
             }
         }'); then
-        error "Screen size not found"
+        error "Failed to execute awk."
         return 1
     fi
 
     printf '%s\n' "$framebuffer_size"
+    return 0
 }
 
 get_rtc_dir() {
     local rtc_dir
     local wakeup_file
     local wakeup_state
-    local founded
-
-    founded=""
 
     for rtc_dir in /sys/class/rtc/rtc*; do
         [ -d "$rtc_dir" ] || continue
@@ -236,14 +234,14 @@ get_rtc_dir() {
             fi
 
             if [ "$wakeup_state" = "enabled" ]; then
-                founded="$rtc_dir"
-                break
+                printf '%s\n' "$rtc_dir"
+                return 0
             fi
         fi
     done
 
-    printf '%s\n' "$founded"
-    return 0
+    error "RTC dir not found."
+    return 2
 }
 
 reset_rtc_wakealarm() {
@@ -570,7 +568,8 @@ EOF
         return 0
     fi
 
-    return 1
+    error "Value not found."
+    return 2
 }
 
 translate() {
