@@ -1062,6 +1062,24 @@ run() {
     return 0
 }
 
+acquire_lock() {
+    local lock_file
+
+    lock_file="$KINDLE_CLOCK_HOME/kindle-clock.lock"
+
+    if ! exec 9>"$lock_file"; then
+        error "Failed to open file."
+        return 1
+    fi
+
+    if ! flock -n 9; then
+        error "Failed to lock file."
+        return 1
+    fi
+
+    return 0
+}
+
 parse_arg() {
     local name
     local default_value
@@ -1529,22 +1547,17 @@ on_exit() {
 }
 
 main () {
-    local lock_file
-
-    lock_file="$KINDLE_CLOCK_HOME/kindle-clock.lock"
-    exec 9>"$lock_file"
-
-    if ! flock -n 9; then
-        error "Kindle Clock is already running."
-        return 1
-    fi
-
-    trap 'on_exit' EXIT
-
     if ! init "$@"; then
         error "Failed to init."
         return 1
     fi
+
+    if ! acquire_lock; then
+        error "Failed to acquire lock."
+        return 1
+    fi
+
+    trap 'on_exit' EXIT
 
     if ! setup; then
         error "Failed to setup."
@@ -1557,6 +1570,8 @@ main () {
         error "Failed to run."
         return 1
     fi
+
+    return 0
 }
 
 main "$@"
