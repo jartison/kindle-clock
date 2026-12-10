@@ -225,6 +225,14 @@ get_framebuffer_size() {
     return 0
 }
 
+get_rotation() {
+    cat "/sys/class/graphics/$FRAMEBUFFER/rotate"
+}
+
+set_rotation() {
+    echo "$1" > "/sys/class/graphics/$FRAMEBUFFER/rotate"
+}
+
 get_rtc_dir() {
     local rtc_dir
     local wakeup_file
@@ -337,12 +345,8 @@ set_disable_time_auto_update() {
     lipc-set-prop com.lab126.system disableTimeAutoUpdate ""
 }
 
-get_rotation() {
-    cat "/sys/class/graphics/$FRAMEBUFFER/rotate"
-}
-
-set_rotation() {
-    echo "$1" > "/sys/class/graphics/$FRAMEBUFFER/rotate"
+get_cm_state() {
+    lipc-get-prop com.lab126.wifid cmState
 }
 
 get_battery_level() {
@@ -395,8 +399,8 @@ ensure_wireless_connection() {
         connect_at=$(date +%s)
 
         while :; do
-            if ! cm_state=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null); then
-                warning "Failed to get prop: cmState. Using UNKNOWN."
+            if ! cm_state=$(get_cm_state); then
+                warning "Failed to get cmState. Using UNKNOWN."
                 cm_state="UNKNOWN"
             fi
 
